@@ -1,0 +1,56 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:local_comm/src/roster.dart';
+
+void main() {
+  test('rejects a bad code or a blank name, and lets people rejoin', () {
+    final roster = RoomRoster();
+    expect(
+      roster
+          .join(peerId: 'a', name: '   ', code: '1234', expectedCode: '1234')
+          .failure,
+      JoinFailure.badName,
+    );
+    expect(
+      roster
+          .join(peerId: 'a', name: 'Ada', code: '0000', expectedCode: '1234')
+          .failure,
+      JoinFailure.badCode,
+    );
+
+    for (var index = 0; index < 3; index++) {
+      final outcome = roster.join(
+        peerId: 'peer-$index',
+        name: 'Person $index',
+        code: '1234',
+        expectedCode: '1234',
+      );
+      expect(outcome.joined, isTrue);
+      expect(outcome.peersBefore, hasLength(index));
+    }
+
+    expect(roster.leave('peer-0')?.name, 'Person 0');
+    expect(
+      roster
+          .join(
+            peerId: 'extra',
+            name: 'Extra',
+            code: '1234',
+            expectedCode: '1234',
+          )
+          .joined,
+      isTrue,
+    );
+    expect(roster.length, 3);
+  });
+
+  test('room codes are four digits', () {
+    expect(isRoomCode('1234'), isTrue);
+    expect(isRoomCode('123'), isFalse);
+    expect(isRoomCode('12a4'), isFalse);
+    expect(RegExp(r'^\d{4}$').hasMatch(newRoomCode()), isTrue);
+    expect(
+      normalizeName('  Ada Lovelace the rest of the name  '),
+      'Ada Lovelace the rest of',
+    );
+  });
+}

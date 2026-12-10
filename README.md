@@ -1,2 +1,35 @@
 # local-comm
-An application for offline local voice chat
+
+An application for offline local voice chat.
+
+One Android phone hosts a room. Phones on the same Wi-Fi, or on that phone's hotspot, can talk at the same time. Audio stays on the local network.
+
+## Develop
+
+The Flutter SDK for this machine is `~/development/flutter`. Add it to your PATH:
+
+```sh
+export PATH="$HOME/development/flutter/bin:$PATH"
+```
+
+`flutter run` and `flutter build apk` also need the Android SDK (Android Studio is the straightforward install). Until that is present, `flutter test` is the check that runs here.
+
+```sh
+flutter test
+flutter run --profile
+flutter build apk --release
+```
+
+The release APK is `build/app/outputs/flutter-apk/app-release.apk`. Install it on every phone before leaving home Wi-Fi. A phone-hosted hotspot has no way to download the file.
+
+Day-to-day work on one phone uses USB debugging and `flutter run --profile`. Profile mode is the right mode for a call: a debug build adds enough overhead to make the delay sound worse than the real app. The other phones can install the release APK without developer mode. The first time, the Files app needs permission to install unknown apps.
+
+## Try a room
+
+1. Install the app on two or more Android phones.
+2. Join the same Wi-Fi and unplug the router's internet.
+3. One phone taps **Host a room** and reads out the code and address.
+4. The others tap **Join a room**. The host should appear in the list. If it does not, type the address, port, and code.
+5. Mute, leave, and lock the screen. Audio should keep going while the "Voice room is open" notification is up.
+6. Turn the router off. On the host, tap **Start a hotspot**. On Android 8–10 the app shows a Wi-Fi QR code. On Android 11 and newer, open hotspot settings and share the password from the system screen.
+7. Each other person should show **Connected**. **Cannot reach** means those phones cannot send audio directly to each other, and the room needs a relay on the host before it will work on that hotspot.

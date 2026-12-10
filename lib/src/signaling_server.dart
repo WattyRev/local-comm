@@ -1,0 +1,164 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'protocol.dart';
+import 'roster.dart';
+
+class SignalingServer {
+  SignalingServer._(this.code, this._http);
+
+  final String code;
+  final HttpServer _http;
+  final RoomRoster roster = RoomRoster();
+  final Map<String, WebSocket> _sockets = {};
+
+  int get port => _http.port;
+
+  static Future<SignalingServer> start({required String code}) async {
+    final http = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    final server = SignalingServer._(code, http);
+    http.listen(server._onRequest);
+    return server;
+  }
+
+  Future<void> close() async {
+    for (final socket in _sockets.values) {
+      await socket.close();
+    }
+    _sockets.clear();
+    await _http.close(force: true);
+  }
+
+  Future<void> _onRequest(HttpRequest request) async {
+    if (!WebSocketTransformer.isUpgradeRequest(request)) {
+      request.response.statusCode = HttpStatus.upgradeRequired;
+      await request.response.close();
+      return;
+    }
+    final socket = await WebSocketTransformer.upgrade(request);
+    String? peerId;
+    socket.listen(
+      (data) {
+        if (data is! String) {
+          return;
+        }
+        final decoded = jsonDecode(data);
+        if (decoded is! Map) {
+          return;
+        }
+        peerId = _onMessage(
+          socket: socket,
+          peerId: peerId,
+          message: Map<String, dynamic>.from(decoded),
+        );
+      },
+      onDone: () => _drop(peerId, socket),
+      onError: (_) => _drop(peerId, socket),
+    );
+  }
+
+  String? _onMessage({
+    required WebSocket socket,
+    required String? peerId,
+    required Map<String, dynamic> message,
+  }) {
+    switch (message['type']) {
+      case Protocol.join:
+        return _join(socket, message);
+      case Protocol.signal:
+        _relay(peerId, message);
+        return peerId;
+      case Protocol.leave:
+        _drop(peerId, socket);
+        socket.close();
+        return null;
+      default:
+        return peerId;
+    }
+  }
+
+  String? _join(WebSocket socket, Map<String, dynamic> message) {
+    final peerId = message['peerId'];
+    final name = message['name'];
+    final code = message['code'];
+    if (peerId is! String || name is! String || code is! String) {
+      _send(socket, {'type': Protocol.error, 'reason': Protocol.badName});
+      socket.close();
+      return null;
+    }
+    final outcome = roster.join(
+      peerId: peerId,
+      name: name,
+      code: code,
+      expectedCode: this.code,
+    );
+    if (!outcome.joined) {
+      _send(socket, {
+        'type': Protocol.error,
+        'reason': switch (outcome.failure) {
+          JoinFailure.badCode => Protocol.badCode,
+          JoinFailure.badName || null => Protocol.badName,
+        },
+      });
+      socket.close();
+      return null;
+    }
+    final previous = _sockets[peerId];
+    _sockets[peerId] = socket;
+    previous?.close();
+    _send(socket, {
+      'type': Protocol.joined,
+      'peerId': peerId,
+      'peers': [for (final peer in outcome.peersBefore) peer.toJson()],
+    });
+    _broadcast(
+      except: peerId,
+      message: {
+        'type': Protocol.peerJoined,
+        'peerId': peerId,
+        'name': normalizeName(name),
+      },
+    );
+    return peerId;
+  }
+
+  void _relay(String? from, Map<String, dynamic> message) {
+    if (from == null || !_sockets.containsKey(from)) {
+      return;
+    }
+    final to = message['to'];
+    final payload = message['payload'];
+    if (to is! String || payload is! Map) {
+      return;
+    }
+    final dest = _sockets[to];
+    if (dest == null) {
+      return;
+    }
+    _send(dest, {'type': Protocol.signal, 'from': from, 'payload': payload});
+  }
+
+  void _drop(String? peerId, WebSocket socket) {
+    if (peerId == null || _sockets[peerId] != socket) {
+      return;
+    }
+    _sockets.remove(peerId);
+    if (roster.leave(peerId) == null) {
+      return;
+    }
+    _broadcast(message: {'type': Protocol.peerLeft, 'peerId': peerId});
+  }
+
+  void _broadcast({required Map<String, dynamic> message, String? except}) {
+    for (final entry in _sockets.entries) {
+      if (entry.key == except) {
+        continue;
+      }
+      _send(entry.value, message);
+    }
+  }
+
+  void _send(WebSocket socket, Map<String, dynamic> message) {
+    socket.add(jsonEncode(message));
+  }
+}

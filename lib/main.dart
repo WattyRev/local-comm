@@ -1,0 +1,50 @@
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'src/call_session.dart';
+import 'ui/home_page.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterForegroundTask.initCommunicationPort();
+  final preferences = await SharedPreferences.getInstance();
+  runApp(LocalCommApp(preferences: preferences));
+}
+
+class LocalCommApp extends StatefulWidget {
+  const LocalCommApp({super.key, this.preferences});
+
+  final SharedPreferences? preferences;
+
+  @override
+  State<LocalCommApp> createState() => _LocalCommAppState();
+}
+
+class _LocalCommAppState extends State<LocalCommApp> {
+  final CallSession session = CallSession();
+  late final String initialName;
+
+  @override
+  void initState() {
+    super.initState();
+    initialName = widget.preferences?.getString('display_name') ?? '';
+  }
+
+  @override
+  void dispose() {
+    session.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Local Comm',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F6E6E)),
+      ),
+      home: HomePage(session: session, initialName: initialName),
+    );
+  }
+}

@@ -1,0 +1,327 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:bonsoir/bonsoir.dart';
+import 'package:flutter/foundation.dart';
+
+import 'call_service.dart';
+import 'discovery.dart';
+import 'hotspot.dart';
+import 'lan_candidates.dart';
+import 'mesh.dart';
+import 'permissions.dart';
+import 'protocol.dart';
+import 'roster.dart';
+import 'signaling_client.dart';
+import 'signaling_server.dart';
+
+class PeerStatus {
+  const PeerStatus({required this.id, required this.name, required this.link});
+
+  final String id;
+  final String name;
+  final String link;
+}
+
+class CallSession extends ChangeNotifier {
+  final String selfId = newPeerId();
+
+  String? code;
+  int? port;
+  bool isHost = false;
+  bool muted = false;
+  bool speakerOn = true;
+  bool busy = false;
+  String? error;
+  String? notice;
+  List<String> addresses = const [];
+  HotspotCredentials? hotspot;
+  bool hotspotRunning = false;
+
+  final Map<String, String> _names = {};
+  SignalingServer? _server;
+  SignalingClient? _client;
+  BonsoirBroadcast? _broadcast;
+  VoiceMesh? _mesh;
+  bool _left = false;
+
+  List<PeerStatus> get peers => [
+    for (final entry in _names.entries)
+      PeerStatus(
+        id: entry.key,
+        name: entry.value,
+        link: _mesh?.linkLabel(entry.key) ?? 'Connecting',
+      ),
+  ];
+
+  int get people => _names.length + (_client == null ? 0 : 1);
+
+  Future<bool> host(String rawName) {
+    return _enter(rawName, asHost: true);
+  }
+
+  Future<bool> join({
+    required String rawName,
+    required String host,
+    required int port,
+    required String code,
+  }) {
+    return _enter(rawName, asHost: false, host: host, port: port, code: code);
+  }
+
+  Future<bool> _enter(
+    String rawName, {
+    required bool asHost,
+    String? host,
+    int? port,
+    String? code,
+  }) async {
+    final name = normalizeName(rawName);
+    if (name == null) {
+      error = 'Enter your name.';
+      notifyListeners();
+      return false;
+    }
+    if (!asHost && !isRoomCode(code ?? '')) {
+      error = 'The room code is 4 digits.';
+      notifyListeners();
+      return false;
+    }
+    busy = true;
+    error = null;
+    notice = null;
+    _left = false;
+    notifyListeners();
+    try {
+      if (!await AppPermissions.ensureCall()) {
+        error = 'Microphone permission is required.';
+        return false;
+      }
+      if (!await CallService.start()) {
+        notice = 'The call may stop when the screen locks.';
+      }
+      final String roomCode;
+      final String hostAddress;
+      final int hostPort;
+      if (asHost) {
+        roomCode = newRoomCode();
+        final server = await SignalingServer.start(code: roomCode);
+        _server = server;
+        hostAddress = '127.0.0.1';
+        hostPort = server.port;
+        addresses = await LanCandidates.localPrivateIpv4();
+        try {
+          _broadcast = await advertiseRoom(name: name, port: hostPort);
+        } catch (_) {
+          notice =
+              'Nearby phones may not see this room. Share the address below.';
+        }
+        isHost = true;
+      } else {
+        roomCode = code!;
+        hostAddress = host!;
+        hostPort = port!;
+        isHost = false;
+      }
+      port = hostPort;
+      await _connect(
+        name: name,
+        host: hostAddress,
+        port: hostPort,
+        code: roomCode,
+      );
+      this.code = roomCode;
+      return true;
+    } catch (caught) {
+      error = _message(caught);
+      await _shutdown();
+      return false;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _connect({
+    required String name,
+    required String host,
+    required int port,
+    required String code,
+  }) async {
+    final mesh = VoiceMesh(
+      selfId: selfId,
+      sendSignal: (remoteId, payload) {
+        _client?.send({
+          'type': Protocol.signal,
+          'to': remoteId,
+          'payload': payload,
+        });
+      },
+      onChanged: notifyListeners,
+    );
+    await mesh.start();
+    _mesh = mesh;
+    final client = await SignalingClient.connect(host: host, port: port);
+    _client = client;
+    final joined = Completer<void>();
+    client.listen(
+      onMessage: (message) {
+        unawaited(_onMessage(message, joined));
+      },
+      onDone: () {
+        if (_left) {
+          return;
+        }
+        if (!joined.isCompleted) {
+          joined.completeError(StateError('The room closed the connection.'));
+          return;
+        }
+        error = 'The room connection closed.';
+        notifyListeners();
+      },
+    );
+    client.send({
+      'type': Protocol.join,
+      'peerId': selfId,
+      'name': name,
+      'code': code,
+    });
+    await joined.future.timeout(const Duration(seconds: 8));
+  }
+
+  Future<void> _onMessage(
+    Map<String, dynamic> message,
+    Completer<void> joined,
+  ) async {
+    switch (message['type']) {
+      case Protocol.joined:
+        final peers = message['peers'];
+        if (peers is List) {
+          for (final raw in peers) {
+            if (raw is! Map) {
+              continue;
+            }
+            final id = raw['peerId'];
+            final name = raw['name'];
+            if (id is String && name is String) {
+              _names[id] = name;
+              await _mesh?.addPeer(id);
+            }
+          }
+        }
+        if (!joined.isCompleted) {
+          joined.complete();
+        }
+        notifyListeners();
+      case Protocol.error:
+        if (!joined.isCompleted) {
+          joined.completeError(StateError(_reason(message['reason'])));
+        }
+      case Protocol.peerJoined:
+        final id = message['peerId'];
+        final name = message['name'];
+        if (id is String && name is String) {
+          _names[id] = name;
+          await _mesh?.addPeer(id);
+          notifyListeners();
+        }
+      case Protocol.peerLeft:
+        final id = message['peerId'];
+        if (id is String) {
+          _names.remove(id);
+          await _mesh?.removePeer(id);
+          notifyListeners();
+        }
+      case Protocol.signal:
+        final from = message['from'];
+        final payload = message['payload'];
+        if (from is String && payload is Map) {
+          await _mesh?.handleSignal(from, Map<String, dynamic>.from(payload));
+        }
+    }
+  }
+
+  Future<void> setMuted(bool value) async {
+    muted = value;
+    await _mesh?.setMuted(value);
+    notifyListeners();
+  }
+
+  Future<void> setSpeaker(bool value) async {
+    speakerOn = value;
+    await _mesh?.setSpeakerphone(value);
+    notifyListeners();
+  }
+
+  Future<String?> startHotspot() async {
+    if (!Platform.isAndroid) {
+      return 'Hotspot hosting is available on the Android phone.';
+    }
+    try {
+      await AppPermissions.ensureHotspot();
+      hotspot = await HotspotControl.start();
+      hotspotRunning = true;
+      addresses = await LanCandidates.localPrivateIpv4();
+      error = null;
+      notifyListeners();
+      return null;
+    } catch (caught) {
+      return _message(caught);
+    }
+  }
+
+  Future<void> openHotspotSettings() => HotspotControl.openSettings();
+
+  Future<void> leave() async {
+    _left = true;
+    await _shutdown();
+    code = null;
+    isHost = false;
+    addresses = const [];
+    hotspot = null;
+    hotspotRunning = false;
+    muted = false;
+    speakerOn = true;
+    notice = null;
+    notifyListeners();
+  }
+
+  Future<void> _shutdown() async {
+    final mesh = _mesh;
+    _mesh = null;
+    await mesh?.close();
+    final client = _client;
+    _client = null;
+    client?.send({'type': Protocol.leave});
+    await client?.close();
+    final broadcast = _broadcast;
+    _broadcast = null;
+    await broadcast?.stop();
+    final server = _server;
+    _server = null;
+    await server?.close();
+    if (hotspotRunning) {
+      await HotspotControl.stop();
+    }
+    await CallService.stop();
+    _names.clear();
+    port = null;
+  }
+
+  String _reason(Object? reason) {
+    return switch (reason) {
+      Protocol.badCode => 'That room code is wrong.',
+      _ => 'The room refused the connection.',
+    };
+  }
+
+  String _message(Object caught) {
+    if (caught is StateError) {
+      return caught.message;
+    }
+    if (caught is TimeoutException) {
+      return 'The room did not answer.';
+    }
+    return 'Could not open the room.';
+  }
+}
