@@ -115,8 +115,33 @@ class CallSession extends ChangeNotifier {
 
   int get people => _names.length + (_client == null ? 0 : 1);
 
-  Future<bool> host(String rawName, {bool requireCode = true}) {
-    return _enter(rawName, asHost: true, requireCode: requireCode);
+  bool get canStartHotspot => Platform.isAndroid;
+
+  Future<bool> hasLocalNetwork() async {
+    if (hotspotRunning) {
+      return true;
+    }
+    if (Platform.isAndroid) {
+      try {
+        return await HotspotControl.hasWifiOrHotspot();
+      } catch (_) {
+        // Fall through to interface check if the platform channel is unavailable.
+      }
+    }
+    return (await LanCandidates.localPrivateIpv4()).isNotEmpty;
+  }
+
+  Future<bool> host(
+    String rawName, {
+    bool requireCode = true,
+    bool withHotspot = false,
+  }) {
+    return _enter(
+      rawName,
+      asHost: true,
+      requireCode: requireCode,
+      withHotspot: withHotspot,
+    );
   }
 
   Future<bool> join({
@@ -132,6 +157,7 @@ class CallSession extends ChangeNotifier {
     String rawName, {
     required bool asHost,
     bool requireCode = true,
+    bool withHotspot = false,
     String? host,
     int? port,
     String? code,
@@ -168,6 +194,13 @@ class CallSession extends ChangeNotifier {
       final String hostAddress;
       final int hostPort;
       if (asHost) {
+        if (withHotspot) {
+          final failure = await startHotspot();
+          if (failure != null) {
+            error = failure;
+            return false;
+          }
+        }
         requireRoomCode = requireCode;
         roomCode = requireCode ? newRoomCode() : null;
         final server = await SignalingServer.start(
@@ -676,6 +709,8 @@ class CallSession extends ChangeNotifier {
     await server?.close();
     if (hotspotRunning) {
       await HotspotControl.stop();
+      hotspot = null;
+      hotspotRunning = false;
     }
     await WifiRoute.release();
     await CallService.stop();

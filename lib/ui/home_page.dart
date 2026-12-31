@@ -4,8 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../src/call_session.dart';
+import '../src/roster.dart';
 import 'join_page.dart';
 import 'room_page.dart';
+
+enum _HostChoice { cancel, hostAnyway, startWithHotspot }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.session, required this.initialName});
@@ -40,16 +43,63 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _host() async {
     await _saveName();
+    var withHotspot = false;
+    if (normalizeName(_name.text) != null &&
+        !await widget.session.hasLocalNetwork()) {
+      if (!mounted) {
+        return;
+      }
+      final choice = await _confirmHostWithoutNetwork();
+      if (!mounted || choice == null || choice == _HostChoice.cancel) {
+        return;
+      }
+      withHotspot = choice == _HostChoice.startWithHotspot;
+    }
     final opened = await widget.session.host(
       _name.text,
       requireCode: widget.session.requireRoomCode,
+      withHotspot: withHotspot,
     );
     if (!mounted || !opened) {
       return;
     }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => RoomPage(session: widget.session),
+        builder: (context) => RoomPage(
+          session: widget.session,
+          showConnectionSettingsOnOpen: withHotspot,
+        ),
+      ),
+    );
+  }
+
+  Future<_HostChoice?> _confirmHostWithoutNetwork() {
+    final canStartHotspot = widget.session.canStartHotspot;
+    return showDialog<_HostChoice>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('No Wi-Fi or hotspot'),
+        content: Text(
+          canStartHotspot
+              ? "You aren't connected to Wi-Fi and don't have a hotspot running, so no one else will be able to find or join this room. Start a hotspot now so others can connect?"
+              : "You aren't connected to Wi-Fi and don't have a hotspot running, so no one else will be able to find or join this room.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(_HostChoice.cancel),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(_HostChoice.hostAnyway),
+            child: const Text('Host anyway'),
+          ),
+          if (canStartHotspot)
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(_HostChoice.startWithHotspot),
+              child: const Text('Start with hotspot'),
+            ),
+        ],
       ),
     );
   }

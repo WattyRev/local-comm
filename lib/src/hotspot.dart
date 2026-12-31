@@ -29,6 +29,11 @@ class HotspotControl {
   static Future<void> openSettings() =>
       _channel.invokeMethod<void>('openSettings');
 
+  static Future<bool> hasWifiOrHotspot() async {
+    final active = await _channel.invokeMethod<bool>('hasWifiOrHotspot');
+    return active ?? false;
+  }
+
   static String wifiQr(HotspotCredentials credentials) {
     String escape(String value) => value.replaceAllMapped(
       RegExp(r'[\\;,:" ]'),

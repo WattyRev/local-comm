@@ -2,7 +2,10 @@ package com.wattyrev.local_comm
 
 import android.annotation.SuppressLint
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -12,6 +15,8 @@ import com.wattyrev.local_comm.music.MusicChannel
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.net.Inet4Address
+import java.net.NetworkInterface
 
 class MainActivity : FlutterActivity() {
     private val channelName = "local_comm/hotspot"
@@ -39,6 +44,7 @@ class MainActivity : FlutterActivity() {
                         wifiRoute.release()
                         result.success(null)
                     }
+                    "hasWifiOrHotspot" -> result.success(hasWifiOrHotspot())
                     else -> result.notImplemented()
                 }
             }
@@ -123,6 +129,57 @@ class MainActivity : FlutterActivity() {
     private fun stopHotspot() {
         reservation?.close()
         reservation = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hasWifiOrHotspot(): Boolean {
+        if (reservation != null) {
+            return true
+        }
+        val connectivity =
+            applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val hasWifi = connectivity.allNetworks.any { network ->
+            connectivity
+                .getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        if (hasWifi) {
+            return true
+        }
+        val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+        val apEnabled = try {
+            val method = wifi.javaClass.getDeclaredMethod("isWifiApEnabled")
+            method.isAccessible = true
+            method.invoke(wifi) as? Boolean ?: false
+        } catch (_: Exception) {
+            false
+        }
+        if (apEnabled) {
+            return true
+        }
+        return hasActiveHotspotInterface()
+    }
+
+    private fun hasActiveHotspotInterface(): Boolean {
+        val prefixes = listOf("wlan", "ap", "swlan", "softap", "tether")
+        val interfaces = try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        } catch (_: Exception) {
+            return false
+        }
+        for (iface in interfaces) {
+            val name = iface.name.lowercase()
+            if (!iface.isUp || iface.isLoopback || prefixes.none { name.startsWith(it) }) {
+                continue
+            }
+            val hasPrivateIpv4 = iface.inetAddresses.toList().any { addr ->
+                addr is Inet4Address && addr.isSiteLocalAddress
+            }
+            if (hasPrivateIpv4) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun openHotspotSettings() {

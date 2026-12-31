@@ -12,9 +12,14 @@ import '../src/mesh.dart';
 import 'music_panel.dart';
 
 class RoomPage extends StatefulWidget {
-  const RoomPage({super.key, required this.session});
+  const RoomPage({
+    super.key,
+    required this.session,
+    this.showConnectionSettingsOnOpen = false,
+  });
 
   final CallSession session;
+  final bool showConnectionSettingsOnOpen;
 
   @override
   State<RoomPage> createState() => _RoomPageState();
@@ -24,6 +29,18 @@ class _RoomPageState extends State<RoomPage> {
   bool _leaving = false;
 
   CallSession get session => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showConnectionSettingsOnOpen && session.isHost) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showConnectionSettings();
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
