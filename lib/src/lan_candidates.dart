@@ -84,6 +84,9 @@ class LanCandidates {
     final rewritten = <String>[];
     for (final raw in lines) {
       final line = raw.replaceAll('\r', '');
+      if (line.isEmpty) {
+        continue;
+      }
       if (!line.startsWith('a=candidate:')) {
         rewritten.add(line);
         continue;

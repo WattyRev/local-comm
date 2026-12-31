@@ -49,6 +49,8 @@ void main() {
     expect(sdp, contains('a=candidate:1 1 udp 1 10.1.1.1 9 typ host'));
     expect(sdp, isNot(contains('srflx')));
     expect(sdp, isNot(contains('.local')));
+    expect(sdp, isNot(contains('\r\n\r\n')));
+    expect(sdp, endsWith('\r\n'));
   });
 
   test('recognizes private IPv4 ranges', () {
