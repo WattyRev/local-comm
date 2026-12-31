@@ -71,6 +71,7 @@ class CallSession extends ChangeNotifier {
   AudioOutput _audioOutput = AudioOutput.speaker;
   AudioOutput? _connectedHeadset;
   bool busy = false;
+  bool roomClosed = false;
   String? error;
   String? notice;
   List<String> addresses = const [];
@@ -176,6 +177,7 @@ class CallSession extends ChangeNotifier {
       return false;
     }
     busy = true;
+    roomClosed = false;
     error = null;
     notice = null;
     _left = false;
@@ -287,10 +289,7 @@ class CallSession extends ChangeNotifier {
           joined.completeError(StateError('The room closed the connection.'));
           return;
         }
-        error = 'The room connection closed.';
-        musicSharerId = null;
-        unawaited(stopMusic());
-        notifyListeners();
+        unawaited(_handleRemoteClose());
       },
     );
     client.send({
@@ -677,7 +676,26 @@ class CallSession extends ChangeNotifier {
 
   Future<void> leave() async {
     _left = true;
+    roomClosed = false;
     await _shutdown();
+    _resetRoomState();
+    notifyListeners();
+  }
+
+  Future<void> _handleRemoteClose() async {
+    if (_left) {
+      return;
+    }
+    _left = true;
+    roomClosed = true;
+    error = 'The room connection closed.';
+    notifyListeners();
+    await _shutdown(sendLeave: false);
+    _resetRoomState();
+    notifyListeners();
+  }
+
+  void _resetRoomState() {
     code = null;
     isHost = false;
     addresses = const [];
@@ -686,10 +704,9 @@ class CallSession extends ChangeNotifier {
     _audioOutput = AudioOutput.speaker;
     _connectedHeadset = null;
     notice = null;
-    notifyListeners();
   }
 
-  Future<void> _shutdown() async {
+  Future<void> _shutdown({bool sendLeave = true}) async {
     _answerMusicRequest(false);
     await stopMusic();
     musicSharerId = null;
@@ -698,7 +715,9 @@ class CallSession extends ChangeNotifier {
     await mesh?.close();
     final client = _client;
     _client = null;
-    client?.send({'type': Protocol.leave});
+    if (sendLeave) {
+      client?.send({'type': Protocol.leave});
+    }
     await client?.close();
     final broadcast = _broadcast;
     _broadcast = null;

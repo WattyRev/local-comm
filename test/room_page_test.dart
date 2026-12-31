@@ -346,6 +346,51 @@ void main() {
       AudioOutput.bluetooth,
     );
   });
+
+  testWidgets('returns to home page when the room closes', (tester) async {
+    final session = _FakeSession();
+    tester.view.physicalSize = const Size(1000, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => RoomPage(session: session),
+                    ),
+                  );
+                },
+                child: const Text('Open room'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open room'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoomPage), findsOneWidget);
+
+    // Also open a dialog on top of RoomPage to ensure everything pops back.
+    await tester.tap(find.text('Leave'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave room?'), findsOneWidget);
+
+    session.roomClosed = true;
+    session.refresh();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(RoomPage), findsNothing);
+    expect(find.text('Leave room?'), findsNothing);
+    expect(find.text('Open room'), findsOneWidget);
+  });
 }
 
 class _FakeSession extends CallSession {

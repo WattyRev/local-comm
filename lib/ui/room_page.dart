@@ -33,13 +33,30 @@ class _RoomPageState extends State<RoomPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.showConnectionSettingsOnOpen && session.isHost) {
+    session.addListener(_onSessionChanged);
+    if (session.roomClosed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onSessionChanged());
+    } else if (widget.showConnectionSettingsOnOpen && session.isHost) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _showConnectionSettings();
         }
       });
     }
+  }
+
+  @override
+  void dispose() {
+    session.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+
+  void _onSessionChanged() {
+    if (!mounted || _leaving || !session.roomClosed) {
+      return;
+    }
+    _leaving = true;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   @override
