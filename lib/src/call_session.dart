@@ -22,6 +22,7 @@ class PeerStatus {
     required this.link,
     required this.muted,
     required this.speaking,
+    this.canSpeak = true,
   });
 
   final String id;
@@ -29,6 +30,7 @@ class PeerStatus {
   final String link;
   final bool muted;
   final bool speaking;
+  final bool canSpeak;
 }
 
 class CallSession extends ChangeNotifier {
@@ -38,6 +40,9 @@ class CallSession extends ChangeNotifier {
   int? port;
   bool isHost = false;
   bool muted = false;
+
+  /// False while the host has revoked this person's permission to speak.
+  bool canSpeak = true;
   bool speakerOn = true;
   bool busy = false;
   String? error;
@@ -48,6 +53,7 @@ class CallSession extends ChangeNotifier {
 
   final Map<String, String> _names = {};
   final Set<String> _mutedPeers = {};
+  final Set<String> _revokedPeers = {};
   SignalingServer? _server;
   SignalingClient? _client;
   BonsoirBroadcast? _broadcast;
@@ -61,6 +67,7 @@ class CallSession extends ChangeNotifier {
         name: entry.value,
         link: _mesh?.linkLabel(entry.key) ?? 'Connecting',
         muted: _mutedPeers.contains(entry.key),
+        canSpeak: !_revokedPeers.contains(entry.key),
         speaking:
             !_mutedPeers.contains(entry.key) &&
             (_mesh?.isSpeaking(entry.key) ?? false),
@@ -118,7 +125,10 @@ class CallSession extends ChangeNotifier {
       final int hostPort;
       if (asHost) {
         roomCode = newRoomCode();
-        final server = await SignalingServer.start(code: roomCode);
+        final server = await SignalingServer.start(
+          code: roomCode,
+          hostId: selfId,
+        );
         _server = server;
         hostAddress = '127.0.0.1';
         hostPort = server.port;
@@ -208,22 +218,27 @@ class CallSession extends ChangeNotifier {
   ) async {
     switch (message['type']) {
       case Protocol.joined:
+        if (message['canSpeak'] == false) {
+          await _setSelfCanSpeak(false);
+        }
         final peers = message['peers'];
         if (peers is List) {
+          // Record everyone before opening links, so permission changes that
+          // arrive while links are opening are not dropped.
+          final ids = <String>[];
           for (final raw in peers) {
             if (raw is! Map) {
               continue;
             }
             final id = raw['peerId'];
             final name = raw['name'];
-            final peerMuted = raw['muted'];
             if (id is String && name is String) {
-              _names[id] = name;
-              if (peerMuted == true) {
-                _mutedPeers.add(id);
-              } else {
-                _mutedPeers.remove(id);
-              }
+              _recordPeer(id, name, raw);
+              ids.add(id);
+            }
+          }
+          for (final id in ids) {
+            if (_names.containsKey(id)) {
               await _mesh?.addPeer(id);
             }
           }
@@ -239,14 +254,8 @@ class CallSession extends ChangeNotifier {
       case Protocol.peerJoined:
         final id = message['peerId'];
         final name = message['name'];
-        final peerMuted = message['muted'];
         if (id is String && name is String) {
-          _names[id] = name;
-          if (peerMuted == true) {
-            _mutedPeers.add(id);
-          } else {
-            _mutedPeers.remove(id);
-          }
+          _recordPeer(id, name, message);
           await _mesh?.addPeer(id);
           notifyListeners();
         }
@@ -261,11 +270,24 @@ class CallSession extends ChangeNotifier {
           }
           notifyListeners();
         }
+      case Protocol.speakPermission:
+        final id = message['peerId'];
+        final allowed = message['canSpeak'];
+        if (id is! String || allowed is! bool) {
+          return;
+        }
+        if (id == selfId) {
+          await _setSelfCanSpeak(allowed);
+        } else if (_names.containsKey(id)) {
+          _setPeerCanSpeak(id, allowed);
+        }
+        notifyListeners();
       case Protocol.peerLeft:
         final id = message['peerId'];
         if (id is String) {
           _names.remove(id);
           _mutedPeers.remove(id);
+          _revokedPeers.remove(id);
           await _mesh?.removePeer(id);
           notifyListeners();
         }
@@ -278,7 +300,50 @@ class CallSession extends ChangeNotifier {
     }
   }
 
+  void _recordPeer(String id, String name, Map<dynamic, dynamic> state) {
+    _names[id] = name;
+    if (state['muted'] == true) {
+      _mutedPeers.add(id);
+    } else {
+      _mutedPeers.remove(id);
+    }
+    _setPeerCanSpeak(id, state['canSpeak'] != false);
+  }
+
+  /// Restoring permission leaves the peer muted until they unmute themselves.
+  void _setPeerCanSpeak(String id, bool allowed) {
+    if (allowed) {
+      _revokedPeers.remove(id);
+    } else {
+      _revokedPeers.add(id);
+      _mutedPeers.add(id);
+    }
+    _mesh?.setPeerSilenced(id, !allowed);
+  }
+
+  Future<void> _setSelfCanSpeak(bool allowed) async {
+    canSpeak = allowed;
+    if (!allowed) {
+      await setMuted(true);
+    }
+  }
+
+  /// The room-wide setting. Only meaningful on the host.
+  bool get everyoneCanSpeak => _server?.roster.everyoneCanSpeak ?? true;
+
+  void setPeerCanSpeak(String peerId, bool allowed) {
+    _server?.setCanSpeak(peerId, allowed);
+  }
+
+  void setEveryoneCanSpeak(bool allowed) {
+    _server?.setEveryoneCanSpeak(allowed);
+    notifyListeners();
+  }
+
   Future<void> setMuted(bool value) async {
+    if (!value && !canSpeak) {
+      return;
+    }
     muted = value;
     await _mesh?.setMuted(value);
     _client?.send({'type': Protocol.mute, 'muted': value});
@@ -318,7 +383,6 @@ class CallSession extends ChangeNotifier {
     addresses = const [];
     hotspot = null;
     hotspotRunning = false;
-    muted = false;
     speakerOn = true;
     notice = null;
     notifyListeners();
@@ -344,6 +408,9 @@ class CallSession extends ChangeNotifier {
     await CallService.stop();
     _names.clear();
     _mutedPeers.clear();
+    _revokedPeers.clear();
+    muted = false;
+    canSpeak = true;
     port = null;
   }
 

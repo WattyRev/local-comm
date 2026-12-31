@@ -54,14 +54,60 @@ void main() {
     );
   });
 
+  group('speaking permission', () {
+    late RoomRoster roster;
+
+    void join(String id) =>
+        roster.join(peerId: id, name: id, code: '1234', expectedCode: '1234');
+    RoomPeer peer(String id) =>
+        roster.peers.firstWhere((entry) => entry.id == id);
+
+    setUp(() {
+      roster = RoomRoster(hostId: 'host');
+      ['host', 'a', 'b'].forEach(join);
+    });
+
+    test('revoking mutes, and restoring leaves the person muted', () {
+      expect(roster.setCanSpeak('a', false), isTrue);
+      expect(peer('a').canSpeak, isFalse);
+      expect(peer('a').muted, isTrue);
+      expect(peer('b').canSpeak, isTrue);
+      expect(roster.setMuted('a', false), isFalse);
+      expect(peer('a').muted, isTrue);
+
+      expect(roster.setCanSpeak('a', true), isTrue);
+      expect(peer('a').muted, isTrue);
+      expect(roster.setMuted('a', false), isTrue);
+      expect(peer('a').muted, isFalse);
+    });
+
+    test('an individual revocation survives rejoining', () {
+      roster.setCanSpeak('a', false);
+      roster.leave('a');
+      join('a');
+      expect(peer('a').canSpeak, isFalse);
+      expect(peer('a').muted, isTrue);
+    });
+
+    test('the room setting skips the host and covers late joiners', () {
+      expect(roster.setCanSpeak('host', false), isFalse);
+      expect(roster.setEveryoneCanSpeak(false), ['a', 'b']);
+      expect(peer('host').canSpeak, isTrue);
+      expect(peer('host').muted, isFalse);
+      join('late');
+      expect(peer('late').canSpeak, isFalse);
+      expect(peer('late').muted, isTrue);
+
+      roster.setCanSpeak('a', true);
+      expect(peer('a').canSpeak, isTrue);
+      expect(roster.setEveryoneCanSpeak(true), ['b', 'late']);
+      expect(peer('b').muted, isTrue);
+    });
+  });
+
   test('tracks mute state per peer and clears it on leave', () {
     final roster = RoomRoster();
-    roster.join(
-      peerId: 'a',
-      name: 'Ada',
-      code: '1234',
-      expectedCode: '1234',
-    );
+    roster.join(peerId: 'a', name: 'Ada', code: '1234', expectedCode: '1234');
     expect(roster.peers.single.muted, isFalse);
 
     expect(roster.setMuted('missing', true), isFalse);
@@ -78,15 +124,7 @@ void main() {
     expect(second.peersBefore.single.muted, isTrue);
 
     expect(roster.leave('a')?.muted, isTrue);
-    roster.join(
-      peerId: 'a',
-      name: 'Ada',
-      code: '1234',
-      expectedCode: '1234',
-    );
-    expect(
-      roster.peers.firstWhere((peer) => peer.id == 'a').muted,
-      isFalse,
-    );
+    roster.join(peerId: 'a', name: 'Ada', code: '1234', expectedCode: '1234');
+    expect(roster.peers.firstWhere((peer) => peer.id == 'a').muted, isFalse);
   });
 }

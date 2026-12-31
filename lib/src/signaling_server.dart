@@ -5,20 +5,48 @@ import 'protocol.dart';
 import 'roster.dart';
 
 class SignalingServer {
-  SignalingServer._(this.code, this._http);
+  SignalingServer._(this.code, this._http, String? hostId)
+    : roster = RoomRoster(hostId: hostId);
 
   final String code;
   final HttpServer _http;
-  final RoomRoster roster = RoomRoster();
+  final RoomRoster roster;
   final Map<String, WebSocket> _sockets = {};
 
   int get port => _http.port;
 
-  static Future<SignalingServer> start({required String code}) async {
+  static Future<SignalingServer> start({
+    required String code,
+    String? hostId,
+  }) async {
     final http = await HttpServer.bind(InternetAddress.anyIPv4, 0);
-    final server = SignalingServer._(code, http);
+    final server = SignalingServer._(code, http, hostId);
     http.listen(server._onRequest);
     return server;
+  }
+
+  /// Speaking permissions are changed only by the app that owns this server.
+  /// They are deliberately not reachable through a socket message.
+  void setCanSpeak(String peerId, bool allowed) {
+    if (roster.setCanSpeak(peerId, allowed)) {
+      _announcePermission(peerId, allowed);
+    }
+  }
+
+  void setEveryoneCanSpeak(bool allowed) {
+    for (final peerId in roster.setEveryoneCanSpeak(allowed)) {
+      _announcePermission(peerId, allowed);
+    }
+  }
+
+  void _announcePermission(String peerId, bool allowed) {
+    _broadcast(
+      message: {
+        'type': Protocol.speakPermission,
+        'peerId': peerId,
+        'canSpeak': allowed,
+      },
+    );
   }
 
   Future<void> close() async {
@@ -109,9 +137,11 @@ class SignalingServer {
     final previous = _sockets[peerId];
     _sockets[peerId] = socket;
     previous?.close();
+    final canSpeak = roster.canSpeak(peerId);
     _send(socket, {
       'type': Protocol.joined,
       'peerId': peerId,
+      'canSpeak': canSpeak,
       'peers': [for (final peer in outcome.peersBefore) peer.toJson()],
     });
     _broadcast(
@@ -120,7 +150,8 @@ class SignalingServer {
         'type': Protocol.peerJoined,
         'peerId': peerId,
         'name': normalizeName(name),
-        'muted': false,
+        'muted': !canSpeak,
+        'canSpeak': canSpeak,
       },
     );
     return peerId;
@@ -139,11 +170,7 @@ class SignalingServer {
     }
     _broadcast(
       except: peerId,
-      message: {
-        'type': Protocol.peerMuted,
-        'peerId': peerId,
-        'muted': muted,
-      },
+      message: {'type': Protocol.peerMuted, 'peerId': peerId, 'muted': muted},
     );
   }
 

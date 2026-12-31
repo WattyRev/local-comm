@@ -1,0 +1,97 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:local_comm/src/call_session.dart';
+import 'package:local_comm/ui/room_page.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  Future<void> pumpRoom(WidgetTester tester, CallSession session) async {
+    tester.view.physicalSize = const Size(1000, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(home: RoomPage(session: session)));
+  }
+
+  FilledButton button(WidgetTester tester, String label) =>
+      tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+        ),
+      );
+
+  testWidgets('disables the mute button until the host allows speaking', (
+    tester,
+  ) async {
+    final session = _FakeSession()
+      ..muted = true
+      ..canSpeak = false;
+    await pumpRoom(tester, session);
+    expect(button(tester, 'Muted by host').onPressed, isNull);
+    expect(find.textContaining('The host has muted you'), findsOneWidget);
+    expect(find.text('Allow everyone to speak'), findsNothing);
+    expect(find.byTooltip('Stop Bob from speaking'), findsNothing);
+    await session.setMuted(false);
+    expect(session.muted, isTrue);
+
+    session.canSpeak = true;
+    session.refresh();
+    await tester.pump();
+    expect(button(tester, 'Unmute').onPressed, isNotNull);
+    await tester.tap(find.text('Unmute'));
+    await tester.pump();
+    expect(session.muted, isFalse);
+    expect(find.text('Mute'), findsOneWidget);
+  });
+
+  testWidgets('host can control one person or everyone', (tester) async {
+    final session = _FakeSession()..isHost = true;
+    await pumpRoom(tester, session);
+
+    await tester.tap(find.byTooltip('Stop Bob from speaking'));
+    await tester.pump();
+    expect(session.bobCanSpeak, isFalse);
+    expect(find.textContaining('Muted by you'), findsOneWidget);
+    await tester.tap(find.byTooltip('Allow Bob to speak'));
+    await tester.pump();
+    expect(session.bobCanSpeak, isTrue);
+
+    await tester.tap(find.text('Allow everyone to speak'));
+    await tester.pump();
+    expect(session.everyoneCanSpeak, isFalse);
+  });
+}
+
+class _FakeSession extends CallSession {
+  bool bobCanSpeak = true;
+  bool _everyone = true;
+
+  void refresh() => notifyListeners();
+
+  @override
+  List<PeerStatus> get peers => [
+    PeerStatus(
+      id: 'bob',
+      name: 'Bob',
+      link: 'Connected',
+      muted: !bobCanSpeak,
+      speaking: false,
+      canSpeak: bobCanSpeak,
+    ),
+  ];
+
+  @override
+  bool get everyoneCanSpeak => _everyone;
+
+  @override
+  void setPeerCanSpeak(String peerId, bool allowed) {
+    bobCanSpeak = allowed;
+    notifyListeners();
+  }
+
+  @override
+  void setEveryoneCanSpeak(bool allowed) {
+    _everyone = allowed;
+    bobCanSpeak = allowed;
+    notifyListeners();
+  }
+}

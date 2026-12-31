@@ -6,6 +6,7 @@ class Protocol {
   static const peerLeft = 'peer-left';
   static const mute = 'mute';
   static const peerMuted = 'peer-muted';
+  static const speakPermission = 'speak-permission';
   static const signal = 'signal';
   static const leave = 'leave';
 

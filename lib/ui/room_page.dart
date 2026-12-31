@@ -115,6 +115,16 @@ class RoomPage extends StatelessWidget {
                 const SizedBox(height: 24),
                 Text('People', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
+                if (session.isHost)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Allow everyone to speak'),
+                    subtitle: const Text(
+                      'Also applies to people who join later',
+                    ),
+                    value: session.everyoneCanSpeak,
+                    onChanged: session.setEveryoneCanSpeak,
+                  ),
                 if (session.peers.isEmpty)
                   const Text('Waiting for someone else to join.')
                 else
@@ -122,16 +132,48 @@ class RoomPage extends StatelessWidget {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(peer.name),
-                      subtitle: Text(peer.link),
-                      trailing: _PeerAudioIndicator(peer: peer),
+                      subtitle: Text(
+                        session.isHost && !peer.canSpeak
+                            ? '${peer.link} · Muted by you'
+                            : peer.link,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _PeerAudioIndicator(peer: peer),
+                          if (session.isHost)
+                            IconButton(
+                              tooltip: peer.canSpeak
+                                  ? 'Stop ${peer.name} from speaking'
+                                  : 'Allow ${peer.name} to speak',
+                              icon: Icon(
+                                peer.canSpeak
+                                    ? Icons.record_voice_over
+                                    : Icons.voice_over_off,
+                              ),
+                              onPressed: () => session.setPeerCanSpeak(
+                                peer.id,
+                                !peer.canSpeak,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                 const SizedBox(height: 24),
                 Row(
                   children: [
                     Expanded(
                       child: FilledButton.tonal(
-                        onPressed: () => session.setMuted(!session.muted),
-                        child: Text(session.muted ? 'Unmute' : 'Mute'),
+                        onPressed: session.canSpeak
+                            ? () => session.setMuted(!session.muted)
+                            : null,
+                        child: Text(
+                          !session.canSpeak
+                              ? 'Muted by host'
+                              : session.muted
+                              ? 'Unmute'
+                              : 'Mute',
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -143,6 +185,13 @@ class RoomPage extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (!session.canSpeak) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'The host has muted you. You can unmute once they allow you to speak.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 OutlinedButton(
                   onPressed: () => _leave(context),

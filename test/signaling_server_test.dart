@@ -79,6 +79,67 @@ void main() {
     expect(ada['muted'], isTrue);
     expect(bob['muted'], isFalse);
   });
+
+  test('enforces and announces speaking permissions', () async {
+    final server = await SignalingServer.start(code: '1234', hostId: 'host');
+    addTearDown(server.close);
+
+    final host = await _Client.join(server.port, 'host', 'Ada', '1234');
+    addTearDown(host.close);
+    expect((await host.next())['canSpeak'], isTrue);
+    final guest = await _Client.join(server.port, 'guest', 'Bob', '1234');
+    addTearDown(guest.close);
+    expect((await guest.next())['canSpeak'], isTrue);
+    expect((await host.next())['type'], Protocol.peerJoined);
+
+    server.setCanSpeak('guest', false);
+    for (final client in [host, guest]) {
+      expect(await client.next(), {
+        'type': Protocol.speakPermission,
+        'peerId': 'guest',
+        'canSpeak': false,
+      });
+    }
+
+    // Neither an unmute nor a forged permission message gets through, so the
+    // next thing the host hears is the mute that follows them.
+    guest.send({'type': Protocol.mute, 'muted': false});
+    guest.send({
+      'type': Protocol.speakPermission,
+      'peerId': 'guest',
+      'canSpeak': true,
+    });
+    guest.send({'type': Protocol.mute, 'muted': true});
+    final afterRejected = await host.next();
+    expect(afterRejected['type'], Protocol.peerMuted);
+    expect(afterRejected['muted'], isTrue);
+    expect(server.roster.canSpeak('guest'), isFalse);
+
+    server.setCanSpeak('guest', true);
+    expect((await host.next())['canSpeak'], isTrue);
+    expect((await guest.next())['canSpeak'], isTrue);
+    guest.send({'type': Protocol.mute, 'muted': false});
+    expect((await host.next())['muted'], isFalse);
+
+    server.setEveryoneCanSpeak(false);
+    final everyone = await host.next();
+    expect(everyone['peerId'], 'guest');
+    expect(everyone['canSpeak'], isFalse);
+
+    final late = await _Client.join(server.port, 'late', 'Cy', '1234');
+    addTearDown(late.close);
+    final joined = await late.next();
+    expect(joined['canSpeak'], isFalse);
+    final peers = (joined['peers'] as List).cast<Map<String, dynamic>>();
+    expect(
+      peers.firstWhere((peer) => peer['peerId'] == 'guest')['canSpeak'],
+      isFalse,
+    );
+    final notice = await host.next();
+    expect(notice['type'], Protocol.peerJoined);
+    expect(notice['muted'], isTrue);
+    expect(notice['canSpeak'], isFalse);
+  });
 }
 
 class _Client {

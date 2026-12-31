@@ -21,6 +21,19 @@ class VoiceMesh {
   Timer? _statsTimer;
   bool _pollingStats = false;
   bool _muted = false;
+  final Set<String> _silenced = {};
+
+  /// Stops playing [remoteId] here, whatever that phone keeps sending.
+  void setPeerSilenced(String remoteId, bool silenced) {
+    if (silenced) {
+      _silenced.add(remoteId);
+    } else {
+      _silenced.remove(remoteId);
+    }
+    for (final track in _links[remoteId]?.remoteTracks ?? const []) {
+      track.enabled = !silenced;
+    }
+  }
 
   bool isSpeaking(String remoteId) => _links[remoteId]?.speaking ?? false;
 
@@ -146,6 +159,13 @@ class VoiceMesh {
     });
     final link = _PeerLink(pc);
     _links[remoteId] = link;
+    pc.onTrack = (event) {
+      if (event.track.kind != 'audio') {
+        return;
+      }
+      link.remoteTracks.add(event.track);
+      event.track.enabled = !_silenced.contains(remoteId);
+    };
     pc.onConnectionState = (_) => onChanged?.call();
     pc.onIceConnectionState = (_) => onChanged?.call();
     pc.onIceCandidate = (candidate) async {
@@ -256,6 +276,7 @@ class VoiceMesh {
 
   Future<void> removePeer(String remoteId) async {
     _opening.remove(remoteId);
+    _silenced.remove(remoteId);
     final link = _links.remove(remoteId);
     await link?.pc.close();
     await link?.pc.dispose();
@@ -288,6 +309,7 @@ class _PeerLink {
 
   final RTCPeerConnection pc;
   final List<RTCIceCandidate> pending = [];
+  final List<MediaStreamTrack> remoteTracks = [];
   bool remoteSet = false;
   bool speaking = false;
   DateTime? lastSpokeAt;

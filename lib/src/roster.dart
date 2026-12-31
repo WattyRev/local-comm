@@ -1,16 +1,23 @@
 import 'dart:math';
 
 class RoomPeer {
-  const RoomPeer({required this.id, required this.name, this.muted = false});
+  const RoomPeer({
+    required this.id,
+    required this.name,
+    this.muted = false,
+    this.canSpeak = true,
+  });
 
   final String id;
   final String name;
   final bool muted;
+  final bool canSpeak;
 
   Map<String, Object> toJson() => {
     'peerId': id,
     'name': name,
     'muted': muted,
+    'canSpeak': canSpeak,
   };
 }
 
@@ -30,8 +37,54 @@ class JoinOutcome {
 /// Membership rules for one voice room. The signaling server is the only
 /// enforcer; this class stays free of sockets so the rules can be tested.
 class RoomRoster {
+  RoomRoster({this.hostId});
+
+  /// The host always keeps permission to speak.
+  final String? hostId;
+
   final Map<String, String> _names = {};
   final Set<String> _muted = {};
+
+  /// Per-person exceptions to [everyoneCanSpeak]. These outlive [leave] so
+  /// rejoining does not undo the host's decision.
+  final Map<String, bool> _speakOverrides = {};
+  bool _everyoneCanSpeak = true;
+
+  /// The room-wide setting, which also applies to people who join later.
+  bool get everyoneCanSpeak => _everyoneCanSpeak;
+
+  bool canSpeak(String peerId) =>
+      peerId == hostId || (_speakOverrides[peerId] ?? _everyoneCanSpeak);
+
+  /// Revoking also mutes. Restoring leaves the person muted.
+  /// Returns whether the permission changed.
+  bool setCanSpeak(String peerId, bool allowed) {
+    if (peerId == hostId ||
+        !_names.containsKey(peerId) ||
+        canSpeak(peerId) == allowed) {
+      return false;
+    }
+    _speakOverrides[peerId] = allowed;
+    if (!allowed) {
+      _muted.add(peerId);
+    }
+    return true;
+  }
+
+  /// Applies to everyone but the host and clears individual exceptions.
+  /// Returns the ids of the people in the room whose permission changed.
+  List<String> setEveryoneCanSpeak(bool allowed) {
+    final changed = [
+      for (final id in _names.keys)
+        if (id != hostId && canSpeak(id) != allowed) id,
+    ];
+    _everyoneCanSpeak = allowed;
+    _speakOverrides.clear();
+    if (!allowed) {
+      _muted.addAll(changed);
+    }
+    return changed;
+  }
 
   List<RoomPeer> get peers => [
     for (final entry in _names.entries)
@@ -39,6 +92,7 @@ class RoomRoster {
         id: entry.key,
         name: entry.value,
         muted: _muted.contains(entry.key),
+        canSpeak: canSpeak(entry.key),
       ),
   ];
 
@@ -46,6 +100,9 @@ class RoomRoster {
 
   bool setMuted(String peerId, bool muted) {
     if (!_names.containsKey(peerId)) {
+      return false;
+    }
+    if (!muted && !canSpeak(peerId)) {
       return false;
     }
     if (muted) {
@@ -74,6 +131,9 @@ class RoomRoster {
     }
     final existing = peers;
     _names[peerId] = trimmed;
+    if (!canSpeak(peerId)) {
+      _muted.add(peerId);
+    }
     return JoinOutcome.ok(existing);
   }
 
@@ -83,7 +143,12 @@ class RoomRoster {
     if (name == null) {
       return null;
     }
-    return RoomPeer(id: peerId, name: name, muted: muted);
+    return RoomPeer(
+      id: peerId,
+      name: name,
+      muted: muted,
+      canSpeak: canSpeak(peerId),
+    );
   }
 }
 
