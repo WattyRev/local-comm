@@ -25,7 +25,9 @@ class CallService {
         allowWakeLock: true,
         allowWifiLock: true,
         allowAutoRestart: false,
-        stopWithTask: true,
+        // Leave stopWithTask unset: the plugin stops the service on every
+        // activity pause when it is true, including when the screen locks.
+        // android:stopWithTask in the manifest covers swiping the app away.
       ),
     );
     _ready = true;
