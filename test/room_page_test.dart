@@ -66,6 +66,16 @@ void main() {
     await tester.pump();
     expect(session.everyoneCanSpeak, isFalse);
   });
+
+  testWidgets('host displays address with port', (tester) async {
+    final session = _FakeSession()
+      ..isHost = true
+      ..addresses = const ['192.168.68.86']
+      ..port = 43210;
+    await pumpRoom(tester, session);
+
+    expect(find.text('192.168.68.86:43210'), findsOneWidget);
+  });
 }
 
 class _FakeSession extends CallSession {

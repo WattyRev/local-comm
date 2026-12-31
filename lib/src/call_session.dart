@@ -146,7 +146,7 @@ class CallSession extends ChangeNotifier {
         hostPort = port!;
         isHost = false;
       }
-      port = hostPort;
+      this.port = hostPort;
       await _connect(
         name: name,
         host: hostAddress,
