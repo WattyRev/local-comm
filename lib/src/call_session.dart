@@ -16,11 +16,19 @@ import 'signaling_client.dart';
 import 'signaling_server.dart';
 
 class PeerStatus {
-  const PeerStatus({required this.id, required this.name, required this.link});
+  const PeerStatus({
+    required this.id,
+    required this.name,
+    required this.link,
+    required this.muted,
+    required this.speaking,
+  });
 
   final String id;
   final String name;
   final String link;
+  final bool muted;
+  final bool speaking;
 }
 
 class CallSession extends ChangeNotifier {
@@ -39,6 +47,7 @@ class CallSession extends ChangeNotifier {
   bool hotspotRunning = false;
 
   final Map<String, String> _names = {};
+  final Set<String> _mutedPeers = {};
   SignalingServer? _server;
   SignalingClient? _client;
   BonsoirBroadcast? _broadcast;
@@ -51,6 +60,10 @@ class CallSession extends ChangeNotifier {
         id: entry.key,
         name: entry.value,
         link: _mesh?.linkLabel(entry.key) ?? 'Connecting',
+        muted: _mutedPeers.contains(entry.key),
+        speaking:
+            !_mutedPeers.contains(entry.key) &&
+            (_mesh?.isSpeaking(entry.key) ?? false),
       ),
   ];
 
@@ -203,8 +216,14 @@ class CallSession extends ChangeNotifier {
             }
             final id = raw['peerId'];
             final name = raw['name'];
+            final peerMuted = raw['muted'];
             if (id is String && name is String) {
               _names[id] = name;
+              if (peerMuted == true) {
+                _mutedPeers.add(id);
+              } else {
+                _mutedPeers.remove(id);
+              }
               await _mesh?.addPeer(id);
             }
           }
@@ -220,15 +239,33 @@ class CallSession extends ChangeNotifier {
       case Protocol.peerJoined:
         final id = message['peerId'];
         final name = message['name'];
+        final peerMuted = message['muted'];
         if (id is String && name is String) {
           _names[id] = name;
+          if (peerMuted == true) {
+            _mutedPeers.add(id);
+          } else {
+            _mutedPeers.remove(id);
+          }
           await _mesh?.addPeer(id);
+          notifyListeners();
+        }
+      case Protocol.peerMuted:
+        final id = message['peerId'];
+        final peerMuted = message['muted'];
+        if (id is String && peerMuted is bool && _names.containsKey(id)) {
+          if (peerMuted) {
+            _mutedPeers.add(id);
+          } else {
+            _mutedPeers.remove(id);
+          }
           notifyListeners();
         }
       case Protocol.peerLeft:
         final id = message['peerId'];
         if (id is String) {
           _names.remove(id);
+          _mutedPeers.remove(id);
           await _mesh?.removePeer(id);
           notifyListeners();
         }
@@ -244,6 +281,7 @@ class CallSession extends ChangeNotifier {
   Future<void> setMuted(bool value) async {
     muted = value;
     await _mesh?.setMuted(value);
+    _client?.send({'type': Protocol.mute, 'muted': value});
     notifyListeners();
   }
 
@@ -305,6 +343,7 @@ class CallSession extends ChangeNotifier {
     }
     await CallService.stop();
     _names.clear();
+    _mutedPeers.clear();
     port = null;
   }
 

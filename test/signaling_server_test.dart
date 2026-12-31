@@ -49,6 +49,36 @@ void main() {
       await client.close();
     }
   });
+
+  test('broadcasts mute state and includes it for late joiners', () async {
+    final server = await SignalingServer.start(code: '1234');
+    addTearDown(server.close);
+
+    final first = await _Client.join(server.port, 'peer-0', 'Ada', '1234');
+    addTearDown(first.close);
+    expect((await first.next())['type'], Protocol.joined);
+
+    final second = await _Client.join(server.port, 'peer-1', 'Bob', '1234');
+    addTearDown(second.close);
+    expect((await second.next())['type'], Protocol.joined);
+    expect((await first.next())['type'], Protocol.peerJoined);
+
+    first.send({'type': Protocol.mute, 'muted': true});
+    final mutedNotice = await second.next();
+    expect(mutedNotice['type'], Protocol.peerMuted);
+    expect(mutedNotice['peerId'], 'peer-0');
+    expect(mutedNotice['muted'], isTrue);
+
+    final third = await _Client.join(server.port, 'peer-2', 'Cy', '1234');
+    addTearDown(third.close);
+    final joined = await third.next();
+    expect(joined['type'], Protocol.joined);
+    final peers = (joined['peers'] as List).cast<Map<String, dynamic>>();
+    final ada = peers.firstWhere((peer) => peer['peerId'] == 'peer-0');
+    final bob = peers.firstWhere((peer) => peer['peerId'] == 'peer-1');
+    expect(ada['muted'], isTrue);
+    expect(bob['muted'], isFalse);
+  });
 }
 
 class _Client {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -122,6 +123,7 @@ class RoomPage extends StatelessWidget {
                       contentPadding: EdgeInsets.zero,
                       title: Text(peer.name),
                       subtitle: Text(peer.link),
+                      trailing: _PeerAudioIndicator(peer: peer),
                     ),
                 const SizedBox(height: 24),
                 Row(
@@ -159,5 +161,95 @@ class RoomPage extends StatelessWidget {
     if (context.mounted) {
       Navigator.of(context).pop();
     }
+  }
+}
+
+class _PeerAudioIndicator extends StatelessWidget {
+  const _PeerAudioIndicator({required this.peer});
+
+  final PeerStatus peer;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    if (peer.muted) {
+      return Tooltip(
+        message: 'Muted',
+        child: Icon(
+          Icons.mic_off,
+          size: 20,
+          color: colors.onSurfaceVariant,
+          semanticLabel: 'Muted',
+        ),
+      );
+    }
+    if (peer.speaking) {
+      return Tooltip(
+        message: 'Speaking',
+        child: _SpeakingIndicator(color: colors.primary),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+class _SpeakingIndicator extends StatefulWidget {
+  const _SpeakingIndicator({required this.color});
+
+  final Color color;
+
+  @override
+  State<_SpeakingIndicator> createState() => _SpeakingIndicatorState();
+}
+
+class _SpeakingIndicatorState extends State<_SpeakingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const barCount = 3;
+    const maxHeight = 18.0;
+    const minHeight = 5.0;
+    return Semantics(
+      label: 'Speaking',
+      child: SizedBox(
+        width: 20,
+        height: maxHeight,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final t = _controller.value * 2 * math.pi;
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                for (var i = 0; i < barCount; i++)
+                  Container(
+                    width: 3,
+                    height:
+                        minHeight +
+                        (maxHeight - minHeight) *
+                            (0.5 + 0.5 * math.sin(t + i * 1.4)),
+                    decoration: BoxDecoration(
+                      color: widget.color,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 }

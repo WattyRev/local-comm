@@ -53,4 +53,40 @@ void main() {
       'Ada Lovelace the rest of',
     );
   });
+
+  test('tracks mute state per peer and clears it on leave', () {
+    final roster = RoomRoster();
+    roster.join(
+      peerId: 'a',
+      name: 'Ada',
+      code: '1234',
+      expectedCode: '1234',
+    );
+    expect(roster.peers.single.muted, isFalse);
+
+    expect(roster.setMuted('missing', true), isFalse);
+    expect(roster.setMuted('a', true), isTrue);
+    expect(roster.peers.single.muted, isTrue);
+    expect(roster.peers.single.toJson()['muted'], isTrue);
+
+    final second = roster.join(
+      peerId: 'b',
+      name: 'Bob',
+      code: '1234',
+      expectedCode: '1234',
+    );
+    expect(second.peersBefore.single.muted, isTrue);
+
+    expect(roster.leave('a')?.muted, isTrue);
+    roster.join(
+      peerId: 'a',
+      name: 'Ada',
+      code: '1234',
+      expectedCode: '1234',
+    );
+    expect(
+      roster.peers.firstWhere((peer) => peer.id == 'a').muted,
+      isFalse,
+    );
+  });
 }

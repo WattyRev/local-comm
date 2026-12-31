@@ -4,6 +4,8 @@ class Protocol {
   static const error = 'error';
   static const peerJoined = 'peer-joined';
   static const peerLeft = 'peer-left';
+  static const mute = 'mute';
+  static const peerMuted = 'peer-muted';
   static const signal = 'signal';
   static const leave = 'leave';
 

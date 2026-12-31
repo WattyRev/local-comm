@@ -68,6 +68,9 @@ class SignalingServer {
       case Protocol.signal:
         _relay(peerId, message);
         return peerId;
+      case Protocol.mute:
+        _mute(peerId, message);
+        return peerId;
       case Protocol.leave:
         _drop(peerId, socket);
         socket.close();
@@ -117,9 +120,31 @@ class SignalingServer {
         'type': Protocol.peerJoined,
         'peerId': peerId,
         'name': normalizeName(name),
+        'muted': false,
       },
     );
     return peerId;
+  }
+
+  void _mute(String? peerId, Map<String, dynamic> message) {
+    if (peerId == null || !_sockets.containsKey(peerId)) {
+      return;
+    }
+    final muted = message['muted'];
+    if (muted is! bool) {
+      return;
+    }
+    if (!roster.setMuted(peerId, muted)) {
+      return;
+    }
+    _broadcast(
+      except: peerId,
+      message: {
+        'type': Protocol.peerMuted,
+        'peerId': peerId,
+        'muted': muted,
+      },
+    );
   }
 
   void _relay(String? from, Map<String, dynamic> message) {

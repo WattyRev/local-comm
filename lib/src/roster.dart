@@ -1,12 +1,17 @@
 import 'dart:math';
 
 class RoomPeer {
-  const RoomPeer({required this.id, required this.name});
+  const RoomPeer({required this.id, required this.name, this.muted = false});
 
   final String id;
   final String name;
+  final bool muted;
 
-  Map<String, String> toJson() => {'peerId': id, 'name': name};
+  Map<String, Object> toJson() => {
+    'peerId': id,
+    'name': name,
+    'muted': muted,
+  };
 }
 
 enum JoinFailure { badCode, badName }
@@ -26,13 +31,30 @@ class JoinOutcome {
 /// enforcer; this class stays free of sockets so the rules can be tested.
 class RoomRoster {
   final Map<String, String> _names = {};
+  final Set<String> _muted = {};
 
   List<RoomPeer> get peers => [
     for (final entry in _names.entries)
-      RoomPeer(id: entry.key, name: entry.value),
+      RoomPeer(
+        id: entry.key,
+        name: entry.value,
+        muted: _muted.contains(entry.key),
+      ),
   ];
 
   int get length => _names.length;
+
+  bool setMuted(String peerId, bool muted) {
+    if (!_names.containsKey(peerId)) {
+      return false;
+    }
+    if (muted) {
+      _muted.add(peerId);
+    } else {
+      _muted.remove(peerId);
+    }
+    return true;
+  }
 
   JoinOutcome join({
     required String peerId,
@@ -57,10 +79,11 @@ class RoomRoster {
 
   RoomPeer? leave(String peerId) {
     final name = _names.remove(peerId);
+    final muted = _muted.remove(peerId);
     if (name == null) {
       return null;
     }
-    return RoomPeer(id: peerId, name: name);
+    return RoomPeer(id: peerId, name: name, muted: muted);
   }
 }
 

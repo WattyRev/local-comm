@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'lan_candidates.dart';
 
 class VoiceMesh {
   VoiceMesh({required this.selfId, required this.sendSignal, this.onChanged});
+
+  static const double _speakingThreshold = 0.02;
+  static const Duration _speakingHold = Duration(milliseconds: 350);
+  static const Duration _statsPollInterval = Duration(milliseconds: 150);
 
   final String selfId;
   final void Function(String remoteId, Map<String, dynamic> payload) sendSignal;
@@ -12,7 +18,11 @@ class VoiceMesh {
   final Map<String, _PeerLink> _links = {};
   final Map<String, Future<void>> _opening = {};
   MediaStream? _local;
+  Timer? _statsTimer;
+  bool _pollingStats = false;
   bool _muted = false;
+
+  bool isSpeaking(String remoteId) => _links[remoteId]?.speaking ?? false;
 
   String linkLabel(String remoteId) {
     final state = _links[remoteId]?.pc.connectionState;
@@ -39,6 +49,72 @@ class VoiceMesh {
     });
     await Helper.setSpeakerphoneOn(true);
     _applyMute();
+    _statsTimer?.cancel();
+    _statsTimer = Timer.periodic(_statsPollInterval, (_) {
+      unawaited(_pollAudioLevels());
+    });
+  }
+
+  Future<void> _pollAudioLevels() async {
+    if (_pollingStats || _links.isEmpty) {
+      return;
+    }
+    _pollingStats = true;
+    var changed = false;
+    final now = DateTime.now();
+    try {
+      for (final entry in _links.entries.toList()) {
+        final link = entry.value;
+        if (_links[entry.key] != link) {
+          continue;
+        }
+        final connected =
+            link.pc.connectionState ==
+            RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+        if (!connected) {
+          if (link.speaking) {
+            link.speaking = false;
+            link.lastSpokeAt = null;
+            changed = true;
+          }
+          continue;
+        }
+        try {
+          final stats = await link.pc.getStats();
+          var maxLevel = 0.0;
+          for (final report in stats) {
+            if (report.type != 'inbound-rtp') {
+              continue;
+            }
+            final kind = report.values['kind'] ?? report.values['mediaType'];
+            if (kind != 'audio') {
+              continue;
+            }
+            final level = report.values['audioLevel'];
+            if (level is num && level.toDouble() > maxLevel) {
+              maxLevel = level.toDouble();
+            }
+          }
+          if (maxLevel > _speakingThreshold) {
+            link.lastSpokeAt = now;
+          }
+          final nextSpeaking =
+              link.lastSpokeAt != null &&
+              now.difference(link.lastSpokeAt!) <= _speakingHold;
+          if (nextSpeaking != link.speaking) {
+            link.speaking = nextSpeaking;
+            changed = true;
+          }
+        } catch (_) {
+          // Ignore transient stats errors while a peer is closing.
+        }
+      }
+    } finally {
+      _pollingStats = false;
+    }
+    if (changed) {
+      onChanged?.call();
+    }
   }
 
   Future<void> addPeer(String remoteId) {
@@ -187,6 +263,8 @@ class VoiceMesh {
   }
 
   Future<void> close() async {
+    _statsTimer?.cancel();
+    _statsTimer = null;
     final links = _links.values.toList();
     _links.clear();
     _opening.clear();
@@ -211,4 +289,6 @@ class _PeerLink {
   final RTCPeerConnection pc;
   final List<RTCIceCandidate> pending = [];
   bool remoteSet = false;
+  bool speaking = false;
+  DateTime? lastSpokeAt;
 }
