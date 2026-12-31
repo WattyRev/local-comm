@@ -49,11 +49,6 @@ class RoomPage extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: theme.textTheme.titleMedium,
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  'If you are in the same room, use headphones. The speaker plays a voice a moment after it arrives through the air.',
-                  style: theme.textTheme.bodyMedium,
-                ),
                 if (session.notice != null) ...[
                   const SizedBox(height: 12),
                   Text(session.notice!),
