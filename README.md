@@ -1,6 +1,6 @@
-# local-comm
+# Bridle
 
-An application for offline local voice chat.
+Bridle is an application for offline local voice chat, made for team kite flying so flyers can talk during synchronized performances.
 
 One Android phone hosts a room. Phones on the same Wi-Fi, or on that phone's hotspot, can talk at the same time. Audio stays on the local network.
 

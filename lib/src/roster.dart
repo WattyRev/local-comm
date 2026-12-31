@@ -4,7 +4,7 @@ class RoomPeer {
   const RoomPeer({
     required this.id,
     required this.name,
-    this.muted = false,
+    this.muted = true,
     this.canSpeak = true,
   });
 
@@ -131,9 +131,7 @@ class RoomRoster {
     }
     final existing = peers;
     _names[peerId] = trimmed;
-    if (!canSpeak(peerId)) {
-      _muted.add(peerId);
-    }
+    _muted.add(peerId);
     return JoinOutcome.ok(existing);
   }
 

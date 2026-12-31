@@ -150,7 +150,7 @@ class SignalingServer {
         'type': Protocol.peerJoined,
         'peerId': peerId,
         'name': normalizeName(name),
-        'muted': !canSpeak,
+        'muted': true,
         'canSpeak': canSpeak,
       },
     );

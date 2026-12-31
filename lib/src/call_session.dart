@@ -39,7 +39,7 @@ class CallSession extends ChangeNotifier {
   String? code;
   int? port;
   bool isHost = false;
-  bool muted = false;
+  bool muted = true;
 
   /// False while the host has revoked this person's permission to speak.
   bool canSpeak = true;
@@ -409,7 +409,7 @@ class CallSession extends ChangeNotifier {
     _names.clear();
     _mutedPeers.clear();
     _revokedPeers.clear();
-    muted = false;
+    muted = true;
     canSpeak = true;
     port = null;
   }

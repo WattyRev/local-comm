@@ -20,7 +20,7 @@ class VoiceMesh {
   MediaStream? _local;
   Timer? _statsTimer;
   bool _pollingStats = false;
-  bool _muted = false;
+  bool _muted = true;
   final Set<String> _silenced = {};
 
   /// Stops playing [remoteId] here, whatever that phone keeps sending.

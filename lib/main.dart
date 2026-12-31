@@ -40,7 +40,7 @@ class _LocalCommAppState extends State<LocalCommApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Local Comm',
+      title: 'Bridle',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F6E6E)),
       ),

@@ -19,6 +19,13 @@ void main() {
         ),
       );
 
+  testWidgets('starts muted by default', (tester) async {
+    final session = _FakeSession();
+    await pumpRoom(tester, session);
+    expect(session.muted, isTrue);
+    expect(button(tester, 'Unmute').onPressed, isNotNull);
+  });
+
   testWidgets('disables the mute button until the host allows speaking', (
     tester,
   ) async {

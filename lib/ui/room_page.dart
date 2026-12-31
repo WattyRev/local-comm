@@ -87,7 +87,7 @@ class RoomPage extends StatelessWidget {
                       credentials.canShare) ...[
                     const SizedBox(height: 16),
                     Text(
-                      'Others scan this code to join the Wi-Fi, then open Local Comm.',
+                      'Others scan this code to join the Wi-Fi, then open Bridle.',
                       style: theme.textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 12),

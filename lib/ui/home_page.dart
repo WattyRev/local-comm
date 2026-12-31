@@ -61,7 +61,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Local Comm')),
+      appBar: AppBar(title: const Text('Bridle')),
       body: ListenableBuilder(
         listenable: widget.session,
         builder: (context, _) {

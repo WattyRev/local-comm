@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Local Comm</string>
+	<string>Bridle</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -50,9 +50,9 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Local Comm uses the microphone so other phones in the room can hear you.</string>
+	<string>Bridle uses the microphone so other phones in the room can hear you.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Local Comm finds and joins voice rooms on the local network. No internet is used.</string>
+	<string>Bridle finds and joins voice rooms on the local network. No internet is used.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_localcomm._tcp</string>

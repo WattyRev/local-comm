@@ -13,7 +13,7 @@ class CallService {
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'local_comm_call',
         channelName: 'Voice room',
-        channelDescription: 'Shown while a Local Comm room is open.',
+        channelDescription: 'Shown while a Bridle room is open.',
         onlyAlertOnce: true,
       ),
       iosNotificationOptions: const IOSNotificationOptions(
@@ -48,7 +48,7 @@ class CallService {
     }
     final result = await FlutterForegroundTask.startService(
       serviceTypes: const [ForegroundServiceTypes.microphone],
-      notificationTitle: 'Local Comm',
+      notificationTitle: 'Bridle',
       notificationText: 'Voice room is open',
       callback: localCommForegroundCallback,
     );

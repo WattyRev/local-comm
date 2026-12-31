@@ -61,13 +61,15 @@ void main() {
     final second = await _Client.join(server.port, 'peer-1', 'Bob', '1234');
     addTearDown(second.close);
     expect((await second.next())['type'], Protocol.joined);
-    expect((await first.next())['type'], Protocol.peerJoined);
+    final peerJoined = await first.next();
+    expect(peerJoined['type'], Protocol.peerJoined);
+    expect(peerJoined['muted'], isTrue);
 
-    first.send({'type': Protocol.mute, 'muted': true});
-    final mutedNotice = await second.next();
-    expect(mutedNotice['type'], Protocol.peerMuted);
-    expect(mutedNotice['peerId'], 'peer-0');
-    expect(mutedNotice['muted'], isTrue);
+    first.send({'type': Protocol.mute, 'muted': false});
+    final unmutedNotice = await second.next();
+    expect(unmutedNotice['type'], Protocol.peerMuted);
+    expect(unmutedNotice['peerId'], 'peer-0');
+    expect(unmutedNotice['muted'], isFalse);
 
     final third = await _Client.join(server.port, 'peer-2', 'Cy', '1234');
     addTearDown(third.close);
@@ -76,8 +78,8 @@ void main() {
     final peers = (joined['peers'] as List).cast<Map<String, dynamic>>();
     final ada = peers.firstWhere((peer) => peer['peerId'] == 'peer-0');
     final bob = peers.firstWhere((peer) => peer['peerId'] == 'peer-1');
-    expect(ada['muted'], isTrue);
-    expect(bob['muted'], isFalse);
+    expect(ada['muted'], isFalse);
+    expect(bob['muted'], isTrue);
   });
 
   test('enforces and announces speaking permissions', () async {
