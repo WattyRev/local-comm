@@ -31,5 +31,8 @@ Day-to-day work on one phone uses USB debugging and `flutter run --profile`. Pro
 3. One phone taps **Host a room** and reads out the code.
 4. The others tap **Join a room**. The host should appear in the list. If it does not, tap the cog on the host to see its address and port, then type those and the code.
 5. Mute, leave, and lock the screen. Audio should keep going while the "Voice room is open" notification is up.
-6. Turn the router off. On the host, tap the cog, then **Start a hotspot**. On Android 8–10 the app shows a Wi-Fi QR code. On Android 11 and newer, open hotspot settings and share the password from the system screen.
-7. Each other person should show **Connected**. **Cannot reach** means those phones cannot send audio directly to each other, and the room needs a relay on the host before it will work on that hotspot.
+6. Turn the router off. On the host, tap the cog, then **Start a hotspot**. The other phones scan the Wi-Fi QR code. If Android hides the password, the app offers the system hotspot settings instead. The host can also turn on the phone's normal hotspot before hosting.
+7. The app's hotspot has no internet. If Android asks, choose to stay connected to it.
+8. Each other person should show **Connected**. **Cannot reach** means those phones cannot send audio directly to each other.
+
+A VPN such as Tailscale can block the connection. If a phone cannot join or shows **Cannot reach**, turn the VPN off on both phones, or exclude Bridle in the VPN app.

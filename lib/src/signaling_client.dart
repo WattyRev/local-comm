@@ -35,9 +35,20 @@ class SignalingClient {
   static Future<SignalingClient> connect({
     required String host,
     required int port,
+    Duration timeout = const Duration(seconds: 8),
   }) async {
-    final socket = await WebSocket.connect('ws://$host:$port');
-    return SignalingClient(socket);
+    final http = HttpClient();
+    try {
+      final socket = await WebSocket.connect(
+        'ws://$host:$port',
+        customClient: http,
+      ).timeout(timeout);
+      return SignalingClient(socket);
+    } catch (_) {
+      // Also abandons an attempt that is still waiting for an answer.
+      http.close(force: true);
+      rethrow;
+    }
   }
 
   void listen({

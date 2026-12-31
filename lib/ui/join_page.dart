@@ -20,6 +20,7 @@ class _JoinPageState extends State<JoinPage> {
   final TextEditingController _port = TextEditingController();
   final TextEditingController _code = TextEditingController();
   String? _error;
+  bool _joining = false;
 
   @override
   void initState() {
@@ -62,6 +63,10 @@ class _JoinPageState extends State<JoinPage> {
     String? code,
   }) async {
     final roomCode = code ?? _code.text.trim();
+    setState(() {
+      _joining = true;
+      _error = null;
+    });
     final opened = await widget.session.join(
       rawName: widget.name,
       host: host,
@@ -69,10 +74,17 @@ class _JoinPageState extends State<JoinPage> {
       code: roomCode,
     );
     if (!mounted) {
+      // The person backed out while the room was still answering.
+      if (opened) {
+        await widget.session.leave();
+      }
       return;
     }
     if (!opened) {
-      setState(() => _error = widget.session.error);
+      setState(() {
+        _joining = false;
+        _error = widget.session.error;
+      });
       return;
     }
     await Navigator.of(context).pushReplacement(
@@ -97,8 +109,30 @@ class _JoinPageState extends State<JoinPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final rooms = _browser.rooms;
+    final busy = _joining || widget.session.busy;
     return Scaffold(
       appBar: AppBar(title: const Text('Join a room')),
+      // Kept outside the list so it stays visible however far that is scrolled.
+      bottomNavigationBar: _joining || _error != null
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+                child: _joining
+                    ? const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          LinearProgressIndicator(),
+                          SizedBox(height: 8),
+                          Text('Joining…'),
+                        ],
+                      )
+                    : Text(
+                        _error!,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+              ),
+            )
+          : null,
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -113,7 +147,7 @@ class _JoinPageState extends State<JoinPage> {
                 title: Text(room.name),
                 subtitle: Text('${room.host}:${room.port}'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: widget.session.busy ? null : () => _joinDiscovered(room),
+                onTap: busy ? null : () => _joinDiscovered(room),
               ),
           const SizedBox(height: 24),
           Text('Or enter the host address', style: theme.textTheme.titleMedium),
@@ -145,13 +179,9 @@ class _JoinPageState extends State<JoinPage> {
               border: OutlineInputBorder(),
             ),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-          ],
           const SizedBox(height: 12),
           FilledButton(
-            onPressed: widget.session.busy
+            onPressed: busy
                 ? null
                 : () {
                     final port = int.tryParse(_port.text.trim());

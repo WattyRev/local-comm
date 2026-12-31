@@ -17,6 +17,7 @@ import 'protocol.dart';
 import 'roster.dart';
 import 'signaling_client.dart';
 import 'signaling_server.dart';
+import 'wifi_route.dart';
 
 class PeerStatus {
   const PeerStatus({
@@ -77,6 +78,7 @@ class CallSession extends ChangeNotifier {
   BonsoirBroadcast? _broadcast;
   VoiceMesh? _mesh;
   bool _left = false;
+  WifiRouteResult? _wifiRoute;
 
   List<PeerStatus> get peers => [
     for (final entry in _names.entries)
@@ -132,6 +134,7 @@ class CallSession extends ChangeNotifier {
     error = null;
     notice = null;
     _left = false;
+    _wifiRoute = null;
     notifyListeners();
     try {
       if (!await AppPermissions.ensureCall()) {
@@ -165,6 +168,7 @@ class CallSession extends ChangeNotifier {
         hostAddress = host!;
         hostPort = port!;
         isHost = false;
+        _wifiRoute = await WifiRoute.use(hostAddress);
       }
       this.port = hostPort;
       await _connect(
@@ -579,6 +583,7 @@ class CallSession extends ChangeNotifier {
     if (hotspotRunning) {
       await HotspotControl.stop();
     }
+    await WifiRoute.release();
     await CallService.stop();
     _names.clear();
     _mutedPeers.clear();
@@ -598,6 +603,13 @@ class CallSession extends ChangeNotifier {
   String _message(Object caught) {
     if (caught is StateError) {
       return caught.message;
+    }
+    final unreachable = caught is TimeoutException || caught is SocketException;
+    if (unreachable && _wifiRoute == WifiRouteResult.refused) {
+      return 'Could not reach the host. A VPN may be blocking Bridle. Turn it off, or exclude Bridle in the VPN app, then try again.';
+    }
+    if (unreachable && _wifiRoute != null) {
+      return "Could not reach the host. Check that this phone is still on the host's Wi-Fi or hotspot.";
     }
     if (caught is TimeoutException) {
       return 'The room did not answer.';

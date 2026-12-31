@@ -42,6 +42,11 @@ dependencies:
   permission_handler: ^13.1.1
   shared_preferences: ^2.5.6
 
+# Patched so calls work on a hotspot. See third_party/README.md.
+dependency_overrides:
+  flutter_webrtc:
+    path: third_party/flutter_webrtc
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -4,9 +4,25 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_comm/src/protocol.dart';
+import 'package:local_comm/src/signaling_client.dart';
 import 'package:local_comm/src/signaling_server.dart';
 
 void main() {
+  test('gives up on a host that never answers', () async {
+    final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(silent.close);
+    silent.listen((socket) => socket.listen((_) {}, onError: (_) {}));
+
+    await expectLater(
+      SignalingClient.connect(
+        host: '127.0.0.1',
+        port: silent.port,
+        timeout: const Duration(milliseconds: 200),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+  });
+
   test('relays signals and enforces the room code', () async {
     final server = await SignalingServer.start(code: '1234');
     addTearDown(server.close);

@@ -16,6 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val channelName = "local_comm/hotspot"
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+    private val wifiRoute by lazy { WifiRoute(applicationContext) }
     private var music: MusicChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -31,6 +32,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "openSettings" -> {
                         openHotspotSettings()
+                        result.success(null)
+                    }
+                    "useWifi" -> wifiRoute.use(call.arguments as String) { result.success(it) }
+                    "releaseWifi" -> {
+                        wifiRoute.release()
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -148,6 +154,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         stopHotspot()
+        wifiRoute.release()
         music?.dispose()
         music = null
         super.onDestroy()
