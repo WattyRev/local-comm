@@ -31,10 +31,20 @@ class RoomBrowser extends ChangeNotifier {
 
   List<DiscoveredRoom> get rooms => _rooms.values.toList();
 
+  /// Starts a fresh search, replacing any search already running.
   Future<void> start() async {
+    final stopped = stop();
     final discovery = BonsoirDiscovery(type: Protocol.serviceType);
     _discovery = discovery;
+    await stopped;
+    if (!identical(_discovery, discovery)) {
+      return;
+    }
     await discovery.initialize();
+    // Stopped or restarted while this search was still being set up.
+    if (!identical(_discovery, discovery)) {
+      return;
+    }
     _subscription = discovery.eventStream?.listen((event) async {
       switch (event) {
         case BonsoirDiscoveryServiceFoundEvent():
@@ -82,11 +92,23 @@ class RoomBrowser extends ChangeNotifier {
     return null;
   }
 
+  /// Stops searching and forgets the rooms found, since nothing will report
+  /// when they close.
   Future<void> stop() async {
-    await _subscription?.cancel();
+    final subscription = _subscription;
+    final discovery = _discovery;
     _subscription = null;
-    await _discovery?.stop();
     _discovery = null;
+    if (_rooms.isNotEmpty) {
+      _rooms.clear();
+      notifyListeners();
+    }
+    await subscription?.cancel();
+    try {
+      await discovery?.stop();
+    } catch (_) {
+      // The search never got going, so there is nothing to stop.
+    }
   }
 }
 
