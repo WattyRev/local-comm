@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../src/call_session.dart';
-import '../src/mesh.dart';
 import '../src/music.dart';
 
 /// Starts, adjusts and stops music shared with the room.
@@ -58,12 +57,6 @@ class MusicPanel extends StatelessWidget {
         Text(
           music.notice!,
           style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
-      ],
-      if (session.audioOutput == AudioOutput.speaker) ...[
-        const SizedBox(height: 8),
-        const Text(
-          'Use headphones so your microphone does not pick up the music.',
         ),
       ],
       const SizedBox(height: 8),

@@ -15,29 +15,76 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: RoomPage(session: session)));
   }
 
-  FilledButton button(WidgetTester tester, String label) =>
-      tester.widget<FilledButton>(
-        find.ancestor(
-          of: find.text(label),
-          matching: find.byWidgetPredicate((widget) => widget is FilledButton),
-        ),
-      );
+  // The microphone switch comes first, then the speaker switch.
+  Switch micSwitch(WidgetTester tester) =>
+      tester.widget<Switch>(find.byType(Switch).at(0));
+  Switch speakerSwitch(WidgetTester tester) =>
+      tester.widget<Switch>(find.byType(Switch).at(1));
 
   testWidgets('starts muted by default', (tester) async {
     final session = _FakeSession();
     await pumpRoom(tester, session);
     expect(session.muted, isTrue);
-    expect(button(tester, 'Unmute').onPressed, isNotNull);
+    expect(micSwitch(tester).value, isFalse);
+    expect(micSwitch(tester).onChanged, isNotNull);
   });
 
-  testWidgets('disables the mute button until the host allows speaking', (
+  testWidgets('orders controls, music, people, then leave', (tester) async {
+    final session = _FakeSession()..code = '1234';
+    await pumpRoom(tester, session);
+    expect(find.text('Code 1234'), findsOneWidget);
+    expect(find.byTooltip('Connection settings'), findsNothing);
+    final tops = [
+      for (final label in ['My controls', 'Music', 'People', 'Leave'])
+        tester.getTopLeft(find.text(label)).dy,
+    ];
+    expect(tops, [...tops]..sort());
+  });
+
+  testWidgets('asks before leaving', (tester) async {
+    final session = _FakeSession();
+    await pumpRoom(tester, session);
+
+    await tester.tap(find.text('Leave'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave room?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave room?'), findsNothing);
+    expect(session.leaveCalls, 0);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Leave room?'), findsOneWidget);
+    expect(session.leaveCalls, 0);
+    await tester.tap(find.text('Leave').last);
+    await tester.pumpAndSettle();
+    expect(session.leaveCalls, 1);
+    expect(find.byType(RoomPage), findsNothing);
+  });
+
+  testWidgets('fits a narrow phone with large text', (tester) async {
+    final session = _FakeSession()
+      ..code = '1234'
+      ..isHost = true
+      ..canSpeak = false;
+    await pumpRoom(tester, session);
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('disables the mute switch until the host allows speaking', (
     tester,
   ) async {
     final session = _FakeSession()
       ..muted = true
       ..canSpeak = false;
     await pumpRoom(tester, session);
-    expect(button(tester, 'Muted by host').onPressed, isNull);
+    expect(find.text('Muted by host'), findsOneWidget);
+    expect(micSwitch(tester).onChanged, isNull);
     expect(find.textContaining('The host has muted you'), findsOneWidget);
     expect(find.text('Allow everyone to speak'), findsNothing);
     expect(find.byTooltip('Stop Bob from speaking'), findsNothing);
@@ -47,11 +94,13 @@ void main() {
     session.canSpeak = true;
     session.refresh();
     await tester.pump();
-    expect(button(tester, 'Unmute').onPressed, isNotNull);
-    await tester.tap(find.text('Unmute'));
+    await tester.tap(find.byType(Switch).at(0));
     await tester.pump();
     expect(session.muted, isFalse);
-    expect(find.text('Mute'), findsOneWidget);
+    expect(micSwitch(tester).value, isTrue);
+    await tester.tap(find.text('Muted'));
+    await tester.pump();
+    expect(session.muted, isTrue);
   });
 
   testWidgets('host can control one person or everyone', (tester) async {
@@ -71,47 +120,56 @@ void main() {
     expect(session.everyoneCanSpeak, isFalse);
   });
 
-  testWidgets('host displays address with port', (tester) async {
+  testWidgets('host finds address with port behind the cog', (tester) async {
     final session = _FakeSession()
       ..isHost = true
       ..addresses = const ['192.168.68.86']
       ..port = 43210;
     await pumpRoom(tester, session);
 
+    expect(find.text('192.168.68.86:43210'), findsNothing);
+    await tester.tap(find.byTooltip('Connection settings'));
+    await tester.pumpAndSettle();
     expect(find.text('192.168.68.86:43210'), findsOneWidget);
   });
 
-  testWidgets('audio output button toggles speaker, earpiece, and headsets', (
+  testWidgets('speaker switch toggles speaker, earpiece, and headsets', (
     tester,
   ) async {
     final session = _FakeSession();
     await pumpRoom(tester, session);
 
-    // Without headphones, toggles between Speaker and Earpiece.
+    // Without headphones, switches between Earpiece and Speaker.
+    expect(speakerSwitch(tester).value, isTrue);
     expect(find.text('Speaker'), findsOneWidget);
-    await tester.tap(find.text('Speaker'));
+    await tester.tap(find.text('Earpiece'));
     await tester.pump();
-    expect(find.text('Earpiece'), findsOneWidget);
+    expect(session.audioOutput, AudioOutput.earpiece);
+    expect(speakerSwitch(tester).value, isFalse);
 
-    // Connecting Bluetooth switches automatically and toggles with Speaker.
+    // Connecting Bluetooth takes over the private side automatically.
     session.setConnectedHeadsetForTesting(AudioOutput.bluetooth);
     await tester.pump();
+    expect(find.text('Earpiece'), findsNothing);
     expect(find.text('Bluetooth'), findsOneWidget);
-    await tester.tap(find.text('Bluetooth'));
+    expect(speakerSwitch(tester).value, isFalse);
+    await tester.tap(find.byType(Switch).at(1));
     await tester.pump();
-    expect(find.text('Speaker'), findsOneWidget);
-    await tester.tap(find.text('Speaker'));
+    expect(session.audioOutput, AudioOutput.speaker);
+    await tester.tap(find.byType(Switch).at(1));
     await tester.pump();
-    expect(find.text('Bluetooth'), findsOneWidget);
+    expect(session.audioOutput, AudioOutput.bluetooth);
 
-    // Connecting wired headphones shows Headphones; unplugging falls back to Speaker.
+    // Wired headphones show Headphones; unplugging falls back to Speaker.
     session.setConnectedHeadsetForTesting(AudioOutput.headphones);
     await tester.pump();
     expect(find.text('Headphones'), findsOneWidget);
+    expect(speakerSwitch(tester).value, isFalse);
 
     session.setConnectedHeadsetForTesting(null);
     await tester.pump();
-    expect(find.text('Speaker'), findsOneWidget);
+    expect(find.text('Earpiece'), findsOneWidget);
+    expect(speakerSwitch(tester).value, isTrue);
   });
 
   group('music', () {
@@ -158,7 +216,7 @@ void main() {
       );
       expect(find.text('Music level: 50%'), findsOneWidget);
       expect(find.text('Microphone level: 100%'), findsOneWidget);
-      expect(find.textContaining('Use headphones'), findsOneWidget);
+      expect(find.textContaining('Use headphones'), findsNothing);
 
       await session.music.setLevels(music: 0.2);
       await tester.pump();
@@ -254,8 +312,12 @@ class _FakeSession extends CallSession {
   bool bobCanSpeak = true;
   bool bobSharing = false;
   bool _everyone = true;
+  int leaveCalls = 0;
 
   void refresh() => notifyListeners();
+
+  @override
+  Future<void> leave() async => leaveCalls++;
 
   @override
   bool get canShareMusic => true;

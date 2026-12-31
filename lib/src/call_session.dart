@@ -157,8 +157,7 @@ class CallSession extends ChangeNotifier {
         try {
           _broadcast = await advertiseRoom(name: name, port: hostPort);
         } catch (_) {
-          notice =
-              'Nearby phones may not see this room. Share the address below.';
+          notice = 'Nearby phones may not see this room. Tap the cog to find the address to share.';
         }
         isHost = true;
       } else {

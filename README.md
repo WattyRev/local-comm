@@ -28,8 +28,8 @@ Day-to-day work on one phone uses USB debugging and `flutter run --profile`. Pro
 
 1. Install the app on two or more Android phones.
 2. Join the same Wi-Fi and unplug the router's internet.
-3. One phone taps **Host a room** and reads out the code and address.
-4. The others tap **Join a room**. The host should appear in the list. If it does not, type the address, port, and code.
+3. One phone taps **Host a room** and reads out the code.
+4. The others tap **Join a room**. The host should appear in the list. If it does not, tap the cog on the host to see its address and port, then type those and the code.
 5. Mute, leave, and lock the screen. Audio should keep going while the "Voice room is open" notification is up.
-6. Turn the router off. On the host, tap **Start a hotspot**. On Android 8–10 the app shows a Wi-Fi QR code. On Android 11 and newer, open hotspot settings and share the password from the system screen.
+6. Turn the router off. On the host, tap the cog, then **Start a hotspot**. On Android 8–10 the app shows a Wi-Fi QR code. On Android 11 and newer, open hotspot settings and share the password from the system screen.
 7. Each other person should show **Connected**. **Cannot reach** means those phones cannot send audio directly to each other, and the room needs a relay on the host before it will work on that hotspot.

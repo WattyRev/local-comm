@@ -6,12 +6,22 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../src/call_session.dart';
 import '../src/hotspot.dart';
+import '../src/mesh.dart';
 import 'music_panel.dart';
 
-class RoomPage extends StatelessWidget {
+class RoomPage extends StatefulWidget {
   const RoomPage({super.key, required this.session});
 
   final CallSession session;
+
+  @override
+  State<RoomPage> createState() => _RoomPageState();
+}
+
+class _RoomPageState extends State<RoomPage> {
+  bool _leaving = false;
+
+  CallSession get session => widget.session;
 
   @override
   Widget build(BuildContext context) {
@@ -20,94 +30,95 @@ class RoomPage extends StatelessWidget {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          _leave(context);
+          _confirmLeave();
         }
       },
       child: ListenableBuilder(
         listenable: session,
         builder: (context, _) {
-          final credentials = session.hotspot;
           return Scaffold(
             appBar: AppBar(
-              title: Text(session.isHost ? 'Hosting' : 'In the room'),
-              leading: IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: () => _leave(context),
-              ),
-            ),
-            body: ListView(
-              padding: const EdgeInsets.all(24),
-              children: [
-                if (session.code != null)
-                  Text(
-                    session.code!,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.displayMedium,
-                  ),
-                const SizedBox(height: 8),
-                Text(
-                  session.people == 1 ? '1 person' : '${session.people} people',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium,
-                ),
-                if (session.notice != null) ...[
-                  const SizedBox(height: 12),
-                  Text(session.notice!),
-                ],
-                if (session.isHost) ...[
-                  const SizedBox(height: 24),
-                  Text('Address', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  if (session.addresses.isEmpty)
-                    const Text('Waiting for a local address.')
-                  else
-                    for (final address in session.addresses)
-                      Text('$address:${session.port}'),
-                  const SizedBox(height: 16),
-                  if (Platform.isAndroid)
-                    FilledButton.tonal(
-                      onPressed: session.hotspotRunning
-                          ? null
-                          : () async {
-                              final failure = await session.startHotspot();
-                              if (failure != null && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(failure)),
-                                );
-                              }
-                            },
-                      child: const Text('Start a hotspot'),
-                    ),
-                  if (session.hotspotRunning &&
-                      credentials != null &&
-                      credentials.canShare) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      'Others scan this code to join the Wi-Fi, then open Bridle.',
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 12),
-                    Center(
-                      child: QrImageView(
-                        data: HotspotControl.wifiQr(credentials),
-                        size: 180,
-                        backgroundColor: Colors.white,
+              automaticallyImplyLeading: false,
+              titleSpacing: 24,
+              title: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (session.code != null) ...[
+                      Text('Code ${session.code}'),
+                      const SizedBox(width: 20),
+                    ],
+                    Semantics(
+                      label: session.people == 1
+                          ? '1 person'
+                          : '${session.people} people',
+                      excludeSemantics: true,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.people),
+                          const SizedBox(width: 6),
+                          Text('${session.people}'),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(credentials.ssid!),
-                  ] else if (session.hotspotRunning) ...[
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Android hid the hotspot password. Open hotspot settings and read the password from there, then have the other phones join that Wi-Fi.',
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: session.openHotspotSettings,
-                      child: const Text('Open hotspot settings'),
-                    ),
                   ],
+                ),
+              ),
+              actions: [
+                if (session.isHost)
+                  IconButton(
+                    tooltip: 'Connection settings',
+                    icon: const Icon(Icons.settings),
+                    onPressed: _showConnectionSettings,
+                  ),
+                const SizedBox(width: 8),
+              ],
+            ),
+            body: ListView(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              children: [
+                if (session.notice != null) ...[
+                  Text(session.notice!),
+                  const SizedBox(height: 16),
                 ],
+                Text('My controls', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                _LabeledSwitch(
+                  name: 'Microphone',
+                  offLabel: session.canSpeak ? 'Muted' : 'Muted by host',
+                  offIcon: Icons.mic_off,
+                  onLabel: 'Unmuted',
+                  onIcon: Icons.mic,
+                  value: !session.muted,
+                  onChanged: session.canSpeak
+                      ? (value) => session.setMuted(!value)
+                      : null,
+                ),
+                if (!session.canSpeak) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'The host has muted you. You can unmute once they allow you to speak.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
+                const SizedBox(height: 8),
+                _LabeledSwitch(
+                  name: 'Speaker',
+                  offLabel: _privateOutput.label,
+                  offIcon: switch (_privateOutput) {
+                    AudioOutput.headphones => Icons.headphones,
+                    AudioOutput.bluetooth => Icons.bluetooth_audio,
+                    _ => Icons.phone_in_talk,
+                  },
+                  onLabel: AudioOutput.speaker.label,
+                  onIcon: Icons.volume_up,
+                  value: session.speakerOn,
+                  onChanged: (_) => session.toggleAudioOutput(),
+                ),
+                const SizedBox(height: 24),
+                MusicPanel(session: session),
                 const SizedBox(height: 24),
                 Text('People', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
@@ -165,45 +176,12 @@ class RoomPage extends StatelessWidget {
                         ],
                       ),
                     ),
-                const SizedBox(height: 24),
-                MusicPanel(session: session),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.tonal(
-                        onPressed: session.canSpeak
-                            ? () => session.setMuted(!session.muted)
-                            : null,
-                        child: Text(
-                          !session.canSpeak
-                              ? 'Muted by host'
-                              : session.muted
-                              ? 'Unmute'
-                              : 'Mute',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonal(
-                        onPressed: session.toggleAudioOutput,
-                        child: Text(session.audioOutput.label),
-                      ),
-                    ),
-                  ],
-                ),
-                if (!session.canSpeak) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    'The host has muted you. You can unmute once they allow you to speak.',
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ],
-                const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: () => _leave(context),
-                  child: const Text('Leave'),
+                const SizedBox(height: 32),
+                FilledButton.icon(
+                  style: _leaveStyle(context),
+                  onPressed: _confirmLeave,
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Leave'),
                 ),
               ],
             ),
@@ -213,11 +191,234 @@ class RoomPage extends StatelessWidget {
     );
   }
 
-  Future<void> _leave(BuildContext context) async {
-    await session.leave();
-    if (context.mounted) {
-      Navigator.of(context).pop();
+  /// What the speaker switch changes to when it is turned off.
+  AudioOutput get _privateOutput =>
+      session.connectedHeadset ?? AudioOutput.earpiece;
+
+  ButtonStyle _leaveStyle(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FilledButton.styleFrom(
+      backgroundColor: colors.error,
+      foregroundColor: colors.onError,
+    );
+  }
+
+  void _showConnectionSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => _ConnectionSettings(session: session),
+    );
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_leaving) {
+      return;
     }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave room?'),
+        content: Text(
+          session.isHost
+              ? 'You are the host, so this closes the room for everyone.'
+              : 'You will stop hearing the others in this room.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: _leaveStyle(context),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    _leaving = true;
+    try {
+      await session.leave();
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } finally {
+      _leaving = false;
+    }
+  }
+}
+
+/// A switch with each state named on its own side.
+class _LabeledSwitch extends StatelessWidget {
+  const _LabeledSwitch({
+    required this.name,
+    required this.offLabel,
+    required this.offIcon,
+    required this.onLabel,
+    required this.onIcon,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String name;
+  final String offLabel;
+  final IconData offIcon;
+  final String onLabel;
+  final IconData onIcon;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: _side(context, offLabel, offIcon, false)),
+        Semantics(
+          label: name,
+          child: Switch(value: value, onChanged: onChanged),
+        ),
+        Expanded(child: _side(context, onLabel, onIcon, true)),
+      ],
+    );
+  }
+
+  Widget _side(BuildContext context, String label, IconData icon, bool side) {
+    final theme = Theme.of(context);
+    final selected = value == side;
+    final color = selected
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6);
+    final change = onChanged;
+    return Semantics(
+      selected: selected,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: selected || change == null ? null : () => change(side),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            children: [
+              Icon(icon, size: 28, color: color),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: selected ? FontWeight.bold : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The host's address and hotspot, for phones that cannot find the room.
+class _ConnectionSettings extends StatefulWidget {
+  const _ConnectionSettings({required this.session});
+
+  final CallSession session;
+
+  @override
+  State<_ConnectionSettings> createState() => _ConnectionSettingsState();
+}
+
+class _ConnectionSettingsState extends State<_ConnectionSettings> {
+  // Shown here because the sheet would cover a snack bar.
+  String? _failure;
+
+  Future<void> _startHotspot() async {
+    setState(() => _failure = null);
+    final failure = await widget.session.startHotspot();
+    if (mounted) {
+      setState(() => _failure = failure);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final session = widget.session;
+    return SafeArea(
+      child: ListenableBuilder(
+        listenable: session,
+        builder: (context, _) {
+          final credentials = session.hotspot;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Address', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                if (session.addresses.isEmpty)
+                  const Text('Waiting for a local address.')
+                else
+                  for (final address in session.addresses)
+                    Text('$address:${session.port}'),
+                if (Platform.isAndroid) ...[
+                  const SizedBox(height: 24),
+                  Text('Hotspot', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  FilledButton.tonal(
+                    onPressed: session.hotspotRunning ? null : _startHotspot,
+                    child: Text(
+                      session.hotspotRunning
+                          ? 'Hotspot is on'
+                          : 'Start a hotspot',
+                    ),
+                  ),
+                ],
+                if (_failure != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _failure!,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ],
+                if (session.hotspotRunning &&
+                    credentials != null &&
+                    credentials.canShare) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Others scan this code to join the Wi-Fi, then open Bridle.',
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: QrImageView(
+                      data: HotspotControl.wifiQr(credentials),
+                      size: 180,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(credentials.ssid!, textAlign: TextAlign.center),
+                ] else if (session.hotspotRunning) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Android hid the hotspot password. Open hotspot settings and read the password from there, then have the other phones join that Wi-Fi.',
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: session.openHotspotSettings,
+                    child: const Text('Open hotspot settings'),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 }
 
