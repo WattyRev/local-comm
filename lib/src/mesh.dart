@@ -16,7 +16,16 @@ enum AudioOutput {
 }
 
 class VoiceMesh {
-  VoiceMesh({required this.selfId, required this.sendSignal, this.onChanged});
+  VoiceMesh({
+    required this.selfId,
+    required this.sendSignal,
+    required this.setMixerMicMuted,
+    this.onChanged,
+  });
+
+  /// Opus needs more room for music than for speech.
+  static const int _musicBitrate = 96000;
+  static const int _voiceBitrate = 32000;
 
   static const double _speakingThreshold = 0.02;
   static const Duration _speakingHold = Duration(milliseconds: 350);
@@ -24,6 +33,9 @@ class VoiceMesh {
 
   final String selfId;
   final void Function(String remoteId, Map<String, dynamic> payload) sendSignal;
+
+  /// Mutes only the microphone, before music is added to the same track.
+  final Future<void> Function(bool muted) setMixerMicMuted;
   final void Function()? onChanged;
 
   final Map<String, _PeerLink> _links = {};
@@ -32,6 +44,7 @@ class VoiceMesh {
   Timer? _statsTimer;
   bool _pollingStats = false;
   bool _muted = true;
+  bool _sharingMusic = false;
   AudioOutput _audioOutput = AudioOutput.speaker;
   AudioOutput? _connectedHeadset;
   final Set<String> _silenced = {};
@@ -45,9 +58,8 @@ class VoiceMesh {
       if (device.kind != 'audiooutput') {
         continue;
       }
-      final info =
-          '${device.deviceId} ${device.groupId ?? ''} ${device.label}'
-              .toLowerCase();
+      final info = '${device.deviceId} ${device.groupId ?? ''} ${device.label}'
+          .toLowerCase();
       if (info.contains('bluetooth')) {
         return AudioOutput.bluetooth;
       }
@@ -88,7 +100,8 @@ class VoiceMesh {
   }
 
   Future<void> start() async {
-    await WebRTC.initialize();
+    // Match the music mixer's rate so shared music is not reduced to call quality.
+    await WebRTC.initialize(options: {'audioSampleRate': 48000});
     _local = await navigator.mediaDevices.getUserMedia({
       'audio': {
         'echoCancellation': true,
@@ -208,7 +221,13 @@ class VoiceMesh {
       link.remoteTracks.add(event.track);
       event.track.enabled = !_silenced.contains(remoteId);
     };
-    pc.onConnectionState = (_) => onChanged?.call();
+    pc.onConnectionState = (state) {
+      if (_sharingMusic &&
+          state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        unawaited(_applyBitrate(link));
+      }
+      onChanged?.call();
+    };
     pc.onIceConnectionState = (_) => onChanged?.call();
     pc.onIceCandidate = (candidate) async {
       final raw = candidate.candidate;
@@ -299,7 +318,43 @@ class VoiceMesh {
 
   Future<void> setMuted(bool muted) async {
     _muted = muted;
+    if (_sharingMusic) {
+      await setMixerMicMuted(muted);
+    }
     _applyMute();
+  }
+
+  /// While music is shared the outgoing track stays on and the mixer handles
+  /// the microphone mute. The order matters: a muted mic must never be sent.
+  Future<void> setSharingMusic(bool sharing) async {
+    if (sharing) {
+      bool applied;
+      do {
+        applied = _muted;
+        await setMixerMicMuted(applied);
+      } while (applied != _muted);
+    }
+    _sharingMusic = sharing;
+    _applyMute();
+    await Future.wait(_links.values.toList().map(_applyBitrate));
+  }
+
+  Future<void> _applyBitrate(_PeerLink link) async {
+    try {
+      for (final sender in await link.pc.getSenders()) {
+        final parameters = sender.parameters;
+        final encodings = parameters.encodings;
+        if (sender.track?.kind != 'audio' || encodings == null) {
+          continue;
+        }
+        for (final encoding in encodings) {
+          encoding.maxBitrate = _sharingMusic ? _musicBitrate : _voiceBitrate;
+        }
+        await sender.setParameters(parameters);
+      }
+    } catch (_) {
+      // The peer may be closing. It is set again when a link connects.
+    }
   }
 
   void _applyMute() {
@@ -308,7 +363,7 @@ class VoiceMesh {
       return;
     }
     for (final track in local.getAudioTracks()) {
-      track.enabled = !_muted;
+      track.enabled = _sharingMusic || !_muted;
     }
   }
 

@@ -28,14 +28,26 @@ class SignalingServer {
   /// Speaking permissions are changed only by the app that owns this server.
   /// They are deliberately not reachable through a socket message.
   void setCanSpeak(String peerId, bool allowed) {
+    final sharer = roster.musicSharer;
     if (roster.setCanSpeak(peerId, allowed)) {
       _announcePermission(peerId, allowed);
     }
+    _announceMusicIfChanged(sharer);
   }
 
   void setEveryoneCanSpeak(bool allowed) {
+    final sharer = roster.musicSharer;
     for (final peerId in roster.setEveryoneCanSpeak(allowed)) {
       _announcePermission(peerId, allowed);
+    }
+    _announceMusicIfChanged(sharer);
+  }
+
+  void _announceMusicIfChanged(String? previous) {
+    if (roster.musicSharer != previous) {
+      _broadcast(
+        message: {'type': Protocol.musicSharer, 'peerId': roster.musicSharer},
+      );
     }
   }
 
@@ -99,6 +111,9 @@ class SignalingServer {
       case Protocol.mute:
         _mute(peerId, message);
         return peerId;
+      case Protocol.shareMusic:
+        _shareMusic(socket, peerId, message);
+        return peerId;
       case Protocol.leave:
         _drop(peerId, socket);
         socket.close();
@@ -142,6 +157,7 @@ class SignalingServer {
       'type': Protocol.joined,
       'peerId': peerId,
       'canSpeak': canSpeak,
+      'musicSharer': roster.musicSharer,
       'peers': [for (final peer in outcome.peersBefore) peer.toJson()],
     });
     _broadcast(
@@ -174,6 +190,24 @@ class SignalingServer {
     );
   }
 
+  void _shareMusic(
+    WebSocket socket,
+    String? peerId,
+    Map<String, dynamic> message,
+  ) {
+    if (peerId == null || _sockets[peerId] != socket) {
+      return;
+    }
+    final previous = roster.musicSharer;
+    if (message['sharing'] != true) {
+      roster.stopMusic(peerId);
+    } else if (!roster.startMusic(peerId)) {
+      _send(socket, {'type': Protocol.musicDenied});
+      return;
+    }
+    _announceMusicIfChanged(previous);
+  }
+
   void _relay(String? from, Map<String, dynamic> message) {
     if (from == null || !_sockets.containsKey(from)) {
       return;
@@ -195,9 +229,11 @@ class SignalingServer {
       return;
     }
     _sockets.remove(peerId);
+    final sharer = roster.musicSharer;
     if (roster.leave(peerId) == null) {
       return;
     }
+    _announceMusicIfChanged(sharer);
     _broadcast(message: {'type': Protocol.peerLeft, 'peerId': peerId});
   }
 

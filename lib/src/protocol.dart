@@ -7,6 +7,13 @@ class Protocol {
   static const mute = 'mute';
   static const peerMuted = 'peer-muted';
   static const speakPermission = 'speak-permission';
+
+  /// Sent by a phone that wants to start or stop sharing music.
+  static const shareMusic = 'share-music';
+
+  /// Tells everyone who is sharing music. The id is null when nobody is.
+  static const musicSharer = 'music-sharer';
+  static const musicDenied = 'music-denied';
   static const signal = 'signal';
   static const leave = 'leave';
 

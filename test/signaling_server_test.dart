@@ -142,6 +142,46 @@ void main() {
     expect(notice['muted'], isTrue);
     expect(notice['canSpeak'], isFalse);
   });
+
+  test('announces who is sharing music, including to late joiners', () async {
+    final server = await SignalingServer.start(code: '1234', hostId: 'host');
+    addTearDown(server.close);
+    final host = await _Client.join(server.port, 'host', 'Ada', '1234');
+    addTearDown(host.close);
+    expect((await host.next())['musicSharer'], isNull);
+    final guest = await _Client.join(server.port, 'guest', 'Bob', '1234');
+    addTearDown(guest.close);
+    await guest.next();
+    await host.next();
+
+    Map<String, dynamic> sharer(String? id) => {
+      'type': Protocol.musicSharer,
+      'peerId': id,
+    };
+
+    guest.send({'type': Protocol.shareMusic, 'sharing': true});
+    expect(await guest.next(), sharer('guest'));
+    expect(await host.next(), sharer('guest'));
+
+    host.send({'type': Protocol.shareMusic, 'sharing': true});
+    expect((await host.next())['type'], Protocol.musicDenied);
+
+    final late = await _Client.join(server.port, 'late', 'Cy', '1234');
+    addTearDown(late.close);
+    expect((await late.next())['musicSharer'], 'guest');
+    await host.next();
+    await guest.next();
+
+    server.setCanSpeak('guest', false);
+    expect((await host.next())['type'], Protocol.speakPermission);
+    expect(await host.next(), sharer(null));
+
+    late.send({'type': Protocol.shareMusic, 'sharing': true});
+    expect(await host.next(), sharer('late'));
+    await late.close();
+    expect(await host.next(), sharer(null));
+    expect((await host.next())['type'], Protocol.peerLeft);
+  });
 }
 
 class _Client {

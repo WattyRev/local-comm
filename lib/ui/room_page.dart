@@ -6,6 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../src/call_session.dart';
 import '../src/hotspot.dart';
+import 'music_panel.dart';
 
 class RoomPage extends StatelessWidget {
   const RoomPage({super.key, required this.session});
@@ -135,6 +136,16 @@ class RoomPage extends StatelessWidget {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (peer.sharingMusic)
+                            Tooltip(
+                              message: 'Sharing music',
+                              child: Icon(
+                                Icons.music_note,
+                                size: 20,
+                                color: theme.colorScheme.primary,
+                                semanticLabel: 'Sharing music',
+                              ),
+                            ),
                           _PeerAudioIndicator(peer: peer),
                           if (session.isHost)
                             IconButton(
@@ -154,6 +165,8 @@ class RoomPage extends StatelessWidget {
                         ],
                       ),
                     ),
+                const SizedBox(height: 24),
+                MusicPanel(session: session),
                 const SizedBox(height: 24),
                 Row(
                   children: [

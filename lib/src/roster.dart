@@ -49,6 +49,10 @@ class RoomRoster {
   /// rejoining does not undo the host's decision.
   final Map<String, bool> _speakOverrides = {};
   bool _everyoneCanSpeak = true;
+  String? _musicSharer;
+
+  /// The one person sharing music, if anyone is.
+  String? get musicSharer => _musicSharer;
 
   /// The room-wide setting, which also applies to people who join later.
   bool get everyoneCanSpeak => _everyoneCanSpeak;
@@ -66,6 +70,7 @@ class RoomRoster {
     }
     _speakOverrides[peerId] = allowed;
     if (!allowed) {
+      stopMusic(peerId);
       _muted.add(peerId);
     }
     return true;
@@ -81,6 +86,7 @@ class RoomRoster {
     _everyoneCanSpeak = allowed;
     _speakOverrides.clear();
     if (!allowed) {
+      changed.forEach(stopMusic);
       _muted.addAll(changed);
     }
     return changed;
@@ -113,6 +119,24 @@ class RoomRoster {
     return true;
   }
 
+  /// Only one person can share at a time, and only with permission to speak.
+  bool startMusic(String peerId) {
+    if (!_names.containsKey(peerId) || !canSpeak(peerId)) {
+      return false;
+    }
+    _musicSharer ??= peerId;
+    return _musicSharer == peerId;
+  }
+
+  /// Returns whether [peerId] had been sharing.
+  bool stopMusic(String peerId) {
+    if (_musicSharer != peerId) {
+      return false;
+    }
+    _musicSharer = null;
+    return true;
+  }
+
   JoinOutcome join({
     required String peerId,
     required String name,
@@ -136,6 +160,7 @@ class RoomRoster {
   }
 
   RoomPeer? leave(String peerId) {
+    stopMusic(peerId);
     final name = _names.remove(peerId);
     final muted = _muted.remove(peerId);
     if (name == null) {

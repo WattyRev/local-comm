@@ -106,6 +106,48 @@ void main() {
     });
   });
 
+  group('music sharing', () {
+    late RoomRoster roster;
+
+    setUp(() {
+      roster = RoomRoster(hostId: 'host');
+      for (final id in ['host', 'a', 'b']) {
+        roster.join(peerId: id, name: id, code: '1234', expectedCode: '1234');
+      }
+    });
+
+    test('allows one person at a time', () {
+      expect(roster.startMusic('stranger'), isFalse);
+      expect(roster.startMusic('a'), isTrue);
+      expect(roster.startMusic('a'), isTrue);
+      expect(roster.startMusic('b'), isFalse);
+      expect(roster.stopMusic('b'), isFalse);
+      expect(roster.musicSharer, 'a');
+      expect(roster.stopMusic('a'), isTrue);
+      expect(roster.startMusic('b'), isTrue);
+    });
+
+    test('ends when the person leaves or may no longer speak', () {
+      roster.startMusic('a');
+      roster.leave('a');
+      expect(roster.musicSharer, isNull);
+
+      roster.startMusic('b');
+      roster.setCanSpeak('b', false);
+      expect(roster.musicSharer, isNull);
+      expect(roster.startMusic('b'), isFalse);
+
+      roster.setCanSpeak('b', true);
+      roster.startMusic('b');
+      roster.setEveryoneCanSpeak(false);
+      expect(roster.musicSharer, isNull);
+
+      roster.startMusic('host');
+      roster.setEveryoneCanSpeak(true);
+      expect(roster.musicSharer, 'host');
+    });
+  });
+
   test('tracks mute state per peer and clears it on leave', () {
     final roster = RoomRoster();
     roster.join(peerId: 'a', name: 'Ada', code: '1234', expectedCode: '1234');

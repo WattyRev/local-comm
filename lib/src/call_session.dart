@@ -3,12 +3,15 @@ import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart'
+    show AndroidAudioConfiguration, Helper;
 
 import 'call_service.dart';
 import 'discovery.dart';
 import 'hotspot.dart';
 import 'lan_candidates.dart';
 import 'mesh.dart';
+import 'music.dart';
 import 'permissions.dart';
 import 'protocol.dart';
 import 'roster.dart';
@@ -23,6 +26,7 @@ class PeerStatus {
     required this.muted,
     required this.speaking,
     this.canSpeak = true,
+    this.sharingMusic = false,
   });
 
   final String id;
@@ -31,10 +35,23 @@ class PeerStatus {
   final bool muted;
   final bool speaking;
   final bool canSpeak;
+  final bool sharingMusic;
 }
 
 class CallSession extends ChangeNotifier {
+  CallSession() {
+    music
+      ..addListener(notifyListeners)
+      ..onEnded = () => unawaited(stopMusic());
+  }
+
   final String selfId = newPeerId();
+  final MusicShare music = MusicShare();
+
+  /// Who is sharing music with the room, which may be this phone.
+  String? musicSharerId;
+  Completer<bool>? _musicRequest;
+  bool _startingMusic = false;
 
   String? code;
   int? port;
@@ -69,7 +86,10 @@ class CallSession extends ChangeNotifier {
         link: _mesh?.linkLabel(entry.key) ?? 'Connecting',
         muted: _mutedPeers.contains(entry.key),
         canSpeak: !_revokedPeers.contains(entry.key),
+        sharingMusic: entry.key == musicSharerId,
+        // Music would otherwise look like constant speech.
         speaking:
+            entry.key != musicSharerId &&
             !_mutedPeers.contains(entry.key) &&
             (_mesh?.isSpeaking(entry.key) ?? false),
       ),
@@ -181,6 +201,7 @@ class CallSession extends ChangeNotifier {
           'payload': payload,
         });
       },
+      setMixerMicMuted: music.setMicMuted,
       onChanged: notifyListeners,
     );
     await mesh.start();
@@ -201,6 +222,8 @@ class CallSession extends ChangeNotifier {
           return;
         }
         error = 'The room connection closed.';
+        musicSharerId = null;
+        unawaited(stopMusic());
         notifyListeners();
       },
     );
@@ -222,6 +245,8 @@ class CallSession extends ChangeNotifier {
         if (message['canSpeak'] == false) {
           await _setSelfCanSpeak(false);
         }
+        final sharer = message['musicSharer'];
+        musicSharerId = sharer is String ? sharer : null;
         final peers = message['peers'];
         if (peers is List) {
           // Record everyone before opening links, so permission changes that
@@ -283,6 +308,21 @@ class CallSession extends ChangeNotifier {
           _setPeerCanSpeak(id, allowed);
         }
         notifyListeners();
+      case Protocol.musicSharer:
+        final id = message['peerId'];
+        musicSharerId = id is String ? id : null;
+        if (musicSharerId == selfId) {
+          _answerMusicRequest(true);
+          if (!_startingMusic && !music.active) {
+            // Permission arrived after this phone gave up waiting for it.
+            await stopMusic();
+          }
+        } else if (music.active) {
+          await stopMusic();
+        }
+        notifyListeners();
+      case Protocol.musicDenied:
+        _answerMusicRequest(false);
       case Protocol.peerLeft:
         final id = message['peerId'];
         if (id is String) {
@@ -325,8 +365,109 @@ class CallSession extends ChangeNotifier {
   Future<void> _setSelfCanSpeak(bool allowed) async {
     canSpeak = allowed;
     if (!allowed) {
+      await stopMusic();
       await setMuted(true);
     }
+  }
+
+  bool get sharingMusic => music.active;
+
+  bool get canShareMusic => Platform.isAndroid;
+
+  String? get musicSharerName => _names[musicSharerId];
+
+  /// Shares [app], or whatever any other app plays when it is null.
+  /// Returns a message to show if sharing did not start.
+  Future<String?> shareApp(MusicApp? app) =>
+      _shareMusic(() => music.startApp(app));
+
+  Future<String?> shareFiles(List<MusicFile> files) =>
+      _shareMusic(() => music.startFiles(files));
+
+  Future<String?> _shareMusic(Future<bool> Function() begin) async {
+    final mesh = _mesh;
+    if (mesh == null || _startingMusic || music.active) {
+      return null;
+    }
+    if (!canSpeak) {
+      return 'The host has muted you.';
+    }
+    _startingMusic = true;
+    String? failure;
+    var started = false;
+    try {
+      if (!await _requestMusic()) {
+        return 'Someone else is already sharing music.';
+      }
+      // Keep the call from pausing the music app when the output changes.
+      await _setManageAudioFocus(false);
+      await mesh.setSharingMusic(true);
+      started = await begin();
+    } on TimeoutException {
+      failure = 'The host phone needs the updated app to share music.';
+    } on StateError catch (caught) {
+      failure = caught.message;
+    } catch (caught) {
+      debugPrint('Music sharing failed: $caught');
+      failure = 'Could not share that audio.';
+    } finally {
+      _startingMusic = false;
+    }
+    // The host may have ended it while the system prompt was open.
+    if (!started || musicSharerId != selfId || _mesh != mesh) {
+      await stopMusic();
+    }
+    return failure;
+  }
+
+  Future<bool> _requestMusic() async {
+    final request = Completer<bool>();
+    _musicRequest = request;
+    _client?.send({'type': Protocol.shareMusic, 'sharing': true});
+    try {
+      return await request.future.timeout(const Duration(seconds: 4));
+    } finally {
+      _musicRequest = null;
+    }
+  }
+
+  void _answerMusicRequest(bool granted) {
+    final request = _musicRequest;
+    if (request != null && !request.isCompleted) {
+      request.complete(granted);
+    }
+  }
+
+  Future<void> stopMusic() async {
+    if (!music.active && !_startingMusic && musicSharerId != selfId) {
+      return;
+    }
+    if (musicSharerId == selfId) {
+      musicSharerId = null;
+    }
+    _client?.send({'type': Protocol.shareMusic, 'sharing': false});
+    // Turn a muted track off before the mixer lets the microphone through.
+    await _mesh?.setSharingMusic(false);
+    await music.stop();
+    await _setManageAudioFocus(true);
+    notifyListeners();
+  }
+
+  Future<void> _setManageAudioFocus(bool manage) async {
+    if (Platform.isAndroid) {
+      await Helper.setAndroidAudioConfiguration(
+        AndroidAudioConfiguration(manageAudioFocus: manage),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    music
+      ..removeListener(notifyListeners)
+      ..onEnded = null
+      ..dispose();
+    super.dispose();
   }
 
   /// The room-wide setting. Only meaningful on the host.
@@ -420,6 +561,9 @@ class CallSession extends ChangeNotifier {
   }
 
   Future<void> _shutdown() async {
+    _answerMusicRequest(false);
+    await stopMusic();
+    musicSharerId = null;
     final mesh = _mesh;
     _mesh = null;
     await mesh?.close();

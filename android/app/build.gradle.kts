@@ -39,6 +39,12 @@ android {
     }
 }
 
+dependencies {
+    // flutter_webrtc ships this library but does not expose its types.
+    compileOnly("io.github.webrtc-sdk:android:150.7871.09")
+    testImplementation("junit:junit:4.13.2")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
