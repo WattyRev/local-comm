@@ -17,6 +17,10 @@ class Protocol {
   static const signal = 'signal';
   static const leave = 'leave';
 
+  /// Sent to everyone in the room when the host turns the room code on or
+  /// off. The `code` field is the new code, or null for an open room.
+  static const roomCode = 'room-code';
+
   static const badCode = 'bad-code';
   static const badName = 'bad-name';
 

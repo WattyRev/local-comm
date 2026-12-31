@@ -137,17 +137,18 @@ class RoomRoster {
     return true;
   }
 
+  /// [expectedCode] is null for an open room, where any code is accepted.
   JoinOutcome join({
     required String peerId,
     required String name,
     required String code,
-    required String expectedCode,
+    required String? expectedCode,
   }) {
     final trimmed = normalizeName(name);
     if (trimmed == null) {
       return const JoinOutcome.fail(JoinFailure.badName);
     }
-    if (code != expectedCode) {
+    if (expectedCode != null && code != expectedCode) {
       return const JoinOutcome.fail(JoinFailure.badCode);
     }
     if (_names.containsKey(peerId)) {

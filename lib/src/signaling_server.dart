@@ -8,7 +8,9 @@ class SignalingServer {
   SignalingServer._(this.code, this._http, String? hostId)
     : roster = RoomRoster(hostId: hostId);
 
-  final String code;
+  /// The room code, or null while the room is open to anyone on the network.
+  /// Changed only by the app that owns this server, like speaking permissions.
+  String? code;
   final HttpServer _http;
   final RoomRoster roster;
   final Map<String, WebSocket> _sockets = {};
@@ -16,7 +18,7 @@ class SignalingServer {
   int get port => _http.port;
 
   static Future<SignalingServer> start({
-    required String code,
+    required String? code,
     String? hostId,
   }) async {
     final http = await HttpServer.bind(InternetAddress.anyIPv4, 0);
@@ -34,6 +36,21 @@ class SignalingServer {
     }
     _announceMusicIfChanged(sharer);
   }
+
+  /// Turns the room code on (minting a new one if the room was open) or off.
+  /// Everyone in the room is told, so their headers can follow suit.
+  /// Returns the code in effect afterwards, or null for an open room.
+  String? setRequireCode(bool required) {
+    final next = required ? (code ?? newRoomCode()) : null;
+    if (next == code) {
+      return code;
+    }
+    code = next;
+    _broadcast(message: {'type': Protocol.roomCode, 'code': code});
+    return code;
+  }
+
+  bool get requiresCode => code != null;
 
   void setEveryoneCanSpeak(bool allowed) {
     final sharer = roster.musicSharer;
@@ -126,12 +143,17 @@ class SignalingServer {
   String? _join(WebSocket socket, Map<String, dynamic> message) {
     final peerId = message['peerId'];
     final name = message['name'];
-    final code = message['code'];
-    if (peerId is! String || name is! String || code is! String) {
+    final rawCode = message['code'];
+    // An open room is joined with no code at all; a coded room still needs
+    // the right one, which the roster check below enforces.
+    if (peerId is! String ||
+        name is! String ||
+        (rawCode != null && rawCode is! String)) {
       _send(socket, {'type': Protocol.error, 'reason': Protocol.badName});
       socket.close();
       return null;
     }
+    final code = rawCode is String ? rawCode : '';
     final outcome = roster.join(
       peerId: peerId,
       name: name,
@@ -157,6 +179,8 @@ class SignalingServer {
       'type': Protocol.joined,
       'peerId': peerId,
       'canSpeak': canSpeak,
+      // Null for an open room, so the joiner starts out in sync.
+      'code': this.code,
       'musicSharer': roster.musicSharer,
       'peers': [for (final peer in outcome.peersBefore) peer.toJson()],
     });

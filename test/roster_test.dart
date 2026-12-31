@@ -43,6 +43,28 @@ void main() {
     expect(roster.length, 3);
   });
 
+  test('an open room accepts any code, a coded room needs the right one', () {
+    final roster = RoomRoster();
+    expect(
+      roster
+          .join(peerId: 'a', name: 'Ada', code: '', expectedCode: null)
+          .joined,
+      isTrue,
+    );
+    expect(
+      roster
+          .join(peerId: 'b', name: 'Bob', code: '9999', expectedCode: null)
+          .joined,
+      isTrue,
+    );
+    expect(
+      roster
+          .join(peerId: 'c', name: 'Cy', code: '', expectedCode: '1234')
+          .failure,
+      JoinFailure.badCode,
+    );
+  });
+
   test('room codes are four digits', () {
     expect(isRoomCode('1234'), isTrue);
     expect(isRoomCode('123'), isFalse);

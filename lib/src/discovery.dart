@@ -11,11 +11,17 @@ class DiscoveredRoom {
     required this.name,
     required this.host,
     required this.port,
+    this.requiresCode = true,
   });
 
   final String name;
   final String host;
   final int port;
+
+  /// False when the host has turned the room code off, so anyone on the
+  /// network can join. Rooms from older builds do not say, and are treated
+  /// as requiring a code.
+  final bool requiresCode;
 }
 
 class RoomBrowser extends ChangeNotifier {
@@ -57,6 +63,7 @@ class RoomBrowser extends ChangeNotifier {
       name: service.name,
       host: host,
       port: service.port,
+      requiresCode: service.attributes['code'] != '0',
     );
     notifyListeners();
   }
@@ -86,9 +93,15 @@ class RoomBrowser extends ChangeNotifier {
 Future<BonsoirBroadcast> advertiseRoom({
   required String name,
   required int port,
+  bool requiresCode = true,
 }) async {
   final broadcast = BonsoirBroadcast(
-    service: BonsoirService(name: name, type: Protocol.serviceType, port: port),
+    service: BonsoirService(
+      name: name,
+      type: Protocol.serviceType,
+      port: port,
+      attributes: {'code': requiresCode ? '1' : '0'},
+    ),
   );
   await broadcast.initialize();
   await broadcast.start();

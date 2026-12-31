@@ -29,6 +29,8 @@ class _LocalCommAppState extends State<LocalCommApp> {
   void initState() {
     super.initState();
     initialName = widget.preferences?.getString('display_name') ?? '';
+    session.requireRoomCode =
+        widget.preferences?.getBool('require_room_code') ?? true;
   }
 
   @override

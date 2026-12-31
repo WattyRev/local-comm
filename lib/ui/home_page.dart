@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,9 +33,17 @@ class _HomePageState extends State<HomePage> {
     await preferences.setString('display_name', _name.text.trim());
   }
 
+  Future<void> _saveRequireCode(bool required) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool('require_room_code', required);
+  }
+
   Future<void> _host() async {
     await _saveName();
-    final opened = await widget.session.host(_name.text);
+    final opened = await widget.session.host(
+      _name.text,
+      requireCode: widget.session.requireRoomCode,
+    );
     if (!mounted || !opened) {
       return;
     }
@@ -89,7 +99,23 @@ class _HomePageState extends State<HomePage> {
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
               ],
-              const SizedBox(height: 24),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Require room code'),
+                subtitle: Text(
+                  session.requireRoomCode
+                      ? 'People need the code shown in the room to join.'
+                      : 'Anyone on this Wi-Fi can join, no code needed.',
+                ),
+                value: session.requireRoomCode,
+                onChanged: session.busy
+                    ? null
+                    : (value) {
+                        setState(() => session.requireRoomCode = value);
+                        unawaited(_saveRequireCode(value));
+                      },
+              ),
               FilledButton(
                 onPressed: session.busy ? null : _host,
                 child: const Text('Host a room'),

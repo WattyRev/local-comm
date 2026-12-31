@@ -6,6 +6,7 @@ import 'package:local_comm/src/mesh.dart';
 import 'package:local_comm/src/music.dart';
 import 'package:local_comm/ui/room_page.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   Future<void> pumpRoom(WidgetTester tester, CallSession session) async {
@@ -118,6 +119,45 @@ void main() {
     await tester.tap(find.text('Allow everyone to speak'));
     await tester.pump();
     expect(session.everyoneCanSpeak, isFalse);
+  });
+
+  testWidgets('shows an open room when there is no code', (tester) async {
+    final session = _FakeSession()..isHost = true;
+    await pumpRoom(tester, session);
+    expect(find.text('Open room'), findsOneWidget);
+    expect(find.textContaining('Code '), findsNothing);
+  });
+
+  testWidgets('host can turn the room code off and on behind the cog', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeSession()
+      ..isHost = true
+      ..code = '1234';
+    await pumpRoom(tester, session);
+    expect(find.text('Code 1234'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Connection settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Require room code'), findsOneWidget);
+    expect(find.text('People need code 1234 to join.'), findsOneWidget);
+
+    await tester.tap(find.text('Require room code'));
+    await tester.pump();
+    expect(session.requiresCode, isFalse);
+    expect(session.code, isNull);
+    expect(
+      find.text('Anyone on this Wi-Fi can join, no code needed.'),
+      findsOneWidget,
+    );
+    expect(find.text('Open room'), findsOneWidget);
+
+    await tester.tap(find.text('Require room code'));
+    await tester.pump();
+    expect(session.requiresCode, isTrue);
+    expect(session.code, '1234');
+    expect(find.text('Code 1234'), findsOneWidget);
   });
 
   testWidgets('host finds address with port behind the cog', (tester) async {
@@ -366,6 +406,13 @@ class _FakeSession extends CallSession {
   void setEveryoneCanSpeak(bool allowed) {
     _everyone = allowed;
     bobCanSpeak = allowed;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setRequireCode(bool required) async {
+    requireRoomCode = required;
+    code = required ? '1234' : null;
     notifyListeners();
   }
 }

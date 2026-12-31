@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_comm/src/protocol.dart';
+import 'package:local_comm/src/roster.dart';
 import 'package:local_comm/src/signaling_client.dart';
 import 'package:local_comm/src/signaling_server.dart';
 
@@ -63,6 +64,90 @@ void main() {
 
     for (final client in clients) {
       await client.close();
+    }
+  });
+
+  test(
+    'an open room lets anyone join until the host turns the code on',
+    () async {
+      final server = await SignalingServer.start(code: null);
+      addTearDown(server.close);
+      expect(server.requiresCode, isFalse);
+
+      final clients = <_Client>[];
+      Future<_Client> join(String id, String code) async {
+        final client = await _Client.join(server.port, id, id, code);
+        clients.add(client);
+        return client;
+      }
+
+      expect(
+        (await (await join('peer-0', '')).next())['type'],
+        Protocol.joined,
+      );
+      expect(
+        (await (await join('peer-1', '9999')).next())['type'],
+        Protocol.joined,
+      );
+
+      final code = server.setRequireCode(true);
+      expect(code, isNotNull);
+      expect(server.code, code);
+      expect(server.requiresCode, isTrue);
+      expect(
+        (await (await join('peer-2', '')).next())['reason'],
+        Protocol.badCode,
+      );
+      expect(
+        (await (await join('peer-3', code!)).next())['type'],
+        Protocol.joined,
+      );
+
+      expect(server.setRequireCode(false), isNull);
+      expect(
+        (await (await join('peer-4', '')).next())['type'],
+        Protocol.joined,
+      );
+
+      for (final client in clients) {
+        await client.close();
+      }
+    },
+  );
+
+  test('announces room code changes to everyone in the room', () async {
+    final server = await SignalingServer.start(code: '1234', hostId: 'host');
+    addTearDown(server.close);
+
+    final host = await _Client.join(server.port, 'host', 'Ada', '1234');
+    addTearDown(host.close);
+    final hostJoined = await host.next();
+    expect(hostJoined['type'], Protocol.joined);
+    expect(hostJoined['code'], '1234');
+
+    final guest = await _Client.join(server.port, 'guest', 'Bob', '1234');
+    addTearDown(guest.close);
+    expect((await guest.next())['code'], '1234');
+    expect((await host.next())['type'], Protocol.peerJoined);
+
+    server.setRequireCode(false);
+    for (final client in [host, guest]) {
+      expect(await client.next(), {'type': Protocol.roomCode, 'code': null});
+    }
+
+    final walkIn = await _Client.join(server.port, 'walk-in', 'Cy', '');
+    addTearDown(walkIn.close);
+    final walkInJoined = await walkIn.next();
+    expect(walkInJoined['type'], Protocol.joined);
+    expect(walkInJoined.containsKey('code'), isTrue);
+    expect(walkInJoined['code'], isNull);
+    expect((await host.next())['type'], Protocol.peerJoined);
+    expect((await guest.next())['type'], Protocol.peerJoined);
+
+    final newCode = server.setRequireCode(true)!;
+    expect(isRoomCode(newCode), isTrue);
+    for (final client in [host, guest, walkIn]) {
+      expect(await client.next(), {'type': Protocol.roomCode, 'code': newCode});
     }
   });
 

@@ -54,7 +54,14 @@ class CallSession extends ChangeNotifier {
   Completer<bool>? _musicRequest;
   bool _startingMusic = false;
 
+  /// The room code for this room, or null for an open room (and before
+  /// hosting or joining one).
   String? code;
+
+  /// The host's saved preference for the next room they host, persisted by
+  /// the UI layer. While hosting, [code] says what is actually in effect.
+  bool requireRoomCode = true;
+
   int? port;
   bool isHost = false;
   bool muted = true;
@@ -76,6 +83,15 @@ class CallSession extends ChangeNotifier {
   SignalingServer? _server;
   SignalingClient? _client;
   BonsoirBroadcast? _broadcast;
+
+  /// The host's advertised room name, kept so the broadcast can be restarted
+  /// with fresh attributes when the room code setting changes.
+  String? _advertisedName;
+  bool _changingRequireCode = false;
+
+  /// Whether the server told us the room code in its joined message, so
+  /// [_enter] does not overwrite it with the code we merely tried.
+  bool _serverSentCode = false;
   VoiceMesh? _mesh;
   bool _left = false;
   WifiRouteResult? _wifiRoute;
@@ -99,8 +115,8 @@ class CallSession extends ChangeNotifier {
 
   int get people => _names.length + (_client == null ? 0 : 1);
 
-  Future<bool> host(String rawName) {
-    return _enter(rawName, asHost: true);
+  Future<bool> host(String rawName, {bool requireCode = true}) {
+    return _enter(rawName, asHost: true, requireCode: requireCode);
   }
 
   Future<bool> join({
@@ -115,6 +131,7 @@ class CallSession extends ChangeNotifier {
   Future<bool> _enter(
     String rawName, {
     required bool asHost,
+    bool requireCode = true,
     String? host,
     int? port,
     String? code,
@@ -125,7 +142,9 @@ class CallSession extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    if (!asHost && !isRoomCode(code ?? '')) {
+    // An empty code means "try without one" for an open room; the host
+    // still enforces a code if the room has one.
+    if (!asHost && code != null && code.isNotEmpty && !isRoomCode(code)) {
       error = 'The room code is 4 digits.';
       notifyListeners();
       return false;
@@ -134,6 +153,7 @@ class CallSession extends ChangeNotifier {
     error = null;
     notice = null;
     _left = false;
+    _serverSentCode = false;
     _wifiRoute = null;
     notifyListeners();
     try {
@@ -144,11 +164,12 @@ class CallSession extends ChangeNotifier {
       if (!await CallService.start()) {
         notice = 'The call may stop when the screen locks.';
       }
-      final String roomCode;
+      final String? roomCode;
       final String hostAddress;
       final int hostPort;
       if (asHost) {
-        roomCode = newRoomCode();
+        requireRoomCode = requireCode;
+        roomCode = requireCode ? newRoomCode() : null;
         final server = await SignalingServer.start(
           code: roomCode,
           hostId: selfId,
@@ -157,14 +178,19 @@ class CallSession extends ChangeNotifier {
         hostAddress = '127.0.0.1';
         hostPort = server.port;
         addresses = await LanCandidates.localPrivateIpv4();
+        _advertisedName = name;
         try {
-          _broadcast = await advertiseRoom(name: name, port: hostPort);
+          _broadcast = await advertiseRoom(
+            name: name,
+            port: hostPort,
+            requiresCode: roomCode != null,
+          );
         } catch (_) {
           notice = 'Nearby phones may not see this room. Tap the cog to find the address to share.';
         }
         isHost = true;
       } else {
-        roomCode = code!;
+        roomCode = code == null || code.isEmpty ? null : code;
         hostAddress = host!;
         hostPort = port!;
         isHost = false;
@@ -175,9 +201,13 @@ class CallSession extends ChangeNotifier {
         name: name,
         host: hostAddress,
         port: hostPort,
-        code: roomCode,
+        code: roomCode ?? '',
       );
-      this.code = roomCode;
+      // Prefer the server's word (null for an open room we joined with a
+      // stray code); older hosts do not send one, so keep what we tried.
+      if (!_serverSentCode) {
+        this.code = roomCode;
+      }
       return true;
     } catch (caught) {
       error = _message(caught);
@@ -245,6 +275,11 @@ class CallSession extends ChangeNotifier {
   ) async {
     switch (message['type']) {
       case Protocol.joined:
+        if (message.containsKey('code')) {
+          _serverSentCode = true;
+          final roomCode = message['code'];
+          code = roomCode is String ? roomCode : null;
+        }
         if (message['canSpeak'] == false) {
           await _setSelfCanSpeak(false);
         }
@@ -275,6 +310,12 @@ class CallSession extends ChangeNotifier {
         if (!joined.isCompleted) {
           joined.complete();
         }
+        notifyListeners();
+      case Protocol.roomCode:
+        // The host turned the room code on or off; follow suit so the
+        // header keeps showing what joining now takes.
+        final roomCode = message['code'];
+        code = roomCode is String ? roomCode : null;
         notifyListeners();
       case Protocol.error:
         if (!joined.isCompleted) {
@@ -485,6 +526,58 @@ class CallSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether joining this room needs a code. For the host this is the live
+  /// setting; for a guest it is whether they joined with one.
+  bool get requiresCode => code != null;
+
+  /// Turns the room code on or off for a hosted room, without restarting it.
+  /// Turning it off lets anyone on the network join; turning it back on
+  /// mints a new code. The broadcast is restarted so nearby phones see the
+  /// change, and the setting becomes the remembered preference.
+  Future<void> setRequireCode(bool required) async {
+    final server = _server;
+    if (!isHost ||
+        server == null ||
+        _changingRequireCode ||
+        requiresCode == required) {
+      return;
+    }
+    _changingRequireCode = true;
+    try {
+      requireRoomCode = required;
+      code = server.setRequireCode(required);
+      notifyListeners();
+      final name = _advertisedName;
+      final roomPort = port;
+      final broadcast = _broadcast;
+      _broadcast = null;
+      await broadcast?.stop();
+      if (name == null || roomPort == null || _server == null) {
+        return;
+      }
+      try {
+        final restarted = await advertiseRoom(
+          name: name,
+          port: roomPort,
+          requiresCode: required,
+        );
+        if (_server == null) {
+          // The room closed while the broadcast was restarting.
+          await restarted.stop();
+        } else {
+          _broadcast = restarted;
+        }
+      } catch (_) {
+        // The server already enforces the new setting; nearby phones may
+        // keep showing the old one until the room restarts.
+        notice = 'Nearby phones may not see the new room setting. Tap the cog to find the address to share.';
+        notifyListeners();
+      }
+    } finally {
+      _changingRequireCode = false;
+    }
+  }
+
   Future<void> setMuted(bool value) async {
     if (!value && !canSpeak) {
       return;
@@ -576,6 +669,7 @@ class CallSession extends ChangeNotifier {
     await client?.close();
     final broadcast = _broadcast;
     _broadcast = null;
+    _advertisedName = null;
     await broadcast?.stop();
     final server = _server;
     _server = null;

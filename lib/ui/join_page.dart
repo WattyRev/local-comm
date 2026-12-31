@@ -57,7 +57,7 @@ class _JoinPageState extends State<JoinPage> {
     super.dispose();
   }
 
-  Future<void> _join({
+  Future<bool> _join({
     required String host,
     required int port,
     String? code,
@@ -78,23 +78,39 @@ class _JoinPageState extends State<JoinPage> {
       if (opened) {
         await widget.session.leave();
       }
-      return;
+      return opened;
     }
     if (!opened) {
       setState(() {
         _joining = false;
         _error = widget.session.error;
       });
-      return;
+      return false;
     }
     await Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
         builder: (context) => RoomPage(session: widget.session),
       ),
     );
+    return true;
   }
 
   Future<void> _joinDiscovered(DiscoveredRoom room) async {
+    if (!room.requiresCode) {
+      final opened = await _join(host: room.host, port: room.port, code: '');
+      if (opened || !mounted) {
+        return;
+      }
+      // The host may have turned the code on between advertising the room
+      // and this tap. Ask for it now rather than just failing.
+      if (widget.session.error != 'That room code is wrong.') {
+        return;
+      }
+      setState(() => _error = null);
+    }
+    if (!mounted) {
+      return;
+    }
     final code = await showDialog<String>(
       context: context,
       builder: (context) => _CodeDialog(roomName: room.name),
@@ -146,7 +162,21 @@ class _JoinPageState extends State<JoinPage> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(room.name),
                 subtitle: Text('${room.host}:${room.port}'),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      room.requiresCode ? Icons.lock : Icons.lock_open,
+                      size: 18,
+                      color: theme.colorScheme.onSurfaceVariant,
+                      semanticLabel: room.requiresCode
+                          ? 'Room code required'
+                          : 'Open room',
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
                 onTap: busy ? null : () => _joinDiscovered(room),
               ),
           const SizedBox(height: 24),
@@ -175,7 +205,7 @@ class _JoinPageState extends State<JoinPage> {
             keyboardType: TextInputType.number,
             maxLength: 4,
             decoration: const InputDecoration(
-              labelText: 'Room code',
+              labelText: 'Room code (if required)',
               border: OutlineInputBorder(),
             ),
           ),

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../src/call_session.dart';
 import '../src/hotspot.dart';
@@ -47,6 +49,9 @@ class _RoomPageState extends State<RoomPage> {
                   children: [
                     if (session.code != null) ...[
                       Text('Code ${session.code}'),
+                      const SizedBox(width: 20),
+                    ] else ...[
+                      const Text('Open room'),
                       const SizedBox(width: 20),
                     ],
                     Semantics(
@@ -343,6 +348,11 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
     }
   }
 
+  Future<void> _saveRequireCode(bool required) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool('require_room_code', required);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -358,6 +368,23 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Text('Access', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Require room code'),
+                  subtitle: Text(
+                    session.requiresCode
+                        ? 'People need code ${session.code} to join.'
+                        : 'Anyone on this Wi-Fi can join, no code needed.',
+                  ),
+                  value: session.requiresCode,
+                  onChanged: (value) {
+                    unawaited(session.setRequireCode(value));
+                    unawaited(_saveRequireCode(value));
+                  },
+                ),
+                const SizedBox(height: 24),
                 Text('Address', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 if (session.addresses.isEmpty)
