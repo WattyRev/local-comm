@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:local_comm/src/call_session.dart';
+import 'package:local_comm/src/mesh.dart';
 import 'package:local_comm/ui/room_page.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -75,6 +77,81 @@ void main() {
     await pumpRoom(tester, session);
 
     expect(find.text('192.168.68.86:43210'), findsOneWidget);
+  });
+
+  testWidgets('audio output button toggles speaker, earpiece, and headsets', (
+    tester,
+  ) async {
+    final session = _FakeSession();
+    await pumpRoom(tester, session);
+
+    // Without headphones, toggles between Speaker and Earpiece.
+    expect(find.text('Speaker'), findsOneWidget);
+    await tester.tap(find.text('Speaker'));
+    await tester.pump();
+    expect(find.text('Earpiece'), findsOneWidget);
+
+    // Connecting Bluetooth switches automatically and toggles with Speaker.
+    session.setConnectedHeadsetForTesting(AudioOutput.bluetooth);
+    await tester.pump();
+    expect(find.text('Bluetooth'), findsOneWidget);
+    await tester.tap(find.text('Bluetooth'));
+    await tester.pump();
+    expect(find.text('Speaker'), findsOneWidget);
+    await tester.tap(find.text('Speaker'));
+    await tester.pump();
+    expect(find.text('Bluetooth'), findsOneWidget);
+
+    // Connecting wired headphones shows Headphones; unplugging falls back to Speaker.
+    session.setConnectedHeadsetForTesting(AudioOutput.headphones);
+    await tester.pump();
+    expect(find.text('Headphones'), findsOneWidget);
+
+    session.setConnectedHeadsetForTesting(null);
+    await tester.pump();
+    expect(find.text('Speaker'), findsOneWidget);
+  });
+
+  test('detectHeadset identifies Bluetooth and wired audio outputs', () {
+    expect(
+      VoiceMesh.detectHeadset([
+        MediaDeviceInfo(
+          deviceId: 'speaker',
+          groupId: 'speaker',
+          kind: 'audiooutput',
+          label: 'Speakerphone',
+        ),
+      ]),
+      isNull,
+    );
+    expect(
+      VoiceMesh.detectHeadset([
+        MediaDeviceInfo(
+          deviceId: 'wired-headset',
+          groupId: 'wired-headset',
+          kind: 'audiooutput',
+          label: 'Wired Headset',
+        ),
+      ]),
+      AudioOutput.headphones,
+    );
+    expect(
+      VoiceMesh.detectHeadset([
+        MediaDeviceInfo(
+          deviceId: 'wired-headset',
+          groupId: 'wired-headset',
+          kind: 'audiooutput',
+          label: 'Wired Headset',
+        ),
+        MediaDeviceInfo(
+          deviceId: 'bluetooth',
+          groupId: 'BluetoothHFP',
+          kind: 'audiooutput',
+          label: 'AirPods',
+        ),
+      ]),
+      AudioOutput.bluetooth,
+    );
   });
 }
 

@@ -179,8 +179,8 @@ class RoomPage extends StatelessWidget {
                     const SizedBox(width: 12),
                     Expanded(
                       child: FilledButton.tonal(
-                        onPressed: () => session.setSpeaker(!session.speakerOn),
-                        child: Text(session.speakerOn ? 'Speaker' : 'Earpiece'),
+                        onPressed: session.toggleAudioOutput,
+                        child: Text(session.audioOutput.label),
                       ),
                     ),
                   ],

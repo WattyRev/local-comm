@@ -43,7 +43,8 @@ class CallSession extends ChangeNotifier {
 
   /// False while the host has revoked this person's permission to speak.
   bool canSpeak = true;
-  bool speakerOn = true;
+  AudioOutput _audioOutput = AudioOutput.speaker;
+  AudioOutput? _connectedHeadset;
   bool busy = false;
   String? error;
   String? notice;
@@ -350,8 +351,37 @@ class CallSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  AudioOutput get audioOutput => _mesh?.audioOutput ?? _audioOutput;
+
+  AudioOutput? get connectedHeadset =>
+      _mesh?.connectedHeadset ?? _connectedHeadset;
+
+  bool get speakerOn => audioOutput == AudioOutput.speaker;
+
+  @visibleForTesting
+  void setConnectedHeadsetForTesting(AudioOutput? headset) {
+    _connectedHeadset = headset;
+    _audioOutput = headset ?? AudioOutput.speaker;
+    notifyListeners();
+  }
+
+  Future<void> toggleAudioOutput() async {
+    if (_mesh != null) {
+      await _mesh!.toggleAudioOutput();
+    } else if (_connectedHeadset != null) {
+      _audioOutput = _audioOutput == AudioOutput.speaker
+          ? _connectedHeadset!
+          : AudioOutput.speaker;
+    } else {
+      _audioOutput = _audioOutput == AudioOutput.speaker
+          ? AudioOutput.earpiece
+          : AudioOutput.speaker;
+    }
+    notifyListeners();
+  }
+
   Future<void> setSpeaker(bool value) async {
-    speakerOn = value;
+    _audioOutput = value ? AudioOutput.speaker : AudioOutput.earpiece;
     await _mesh?.setSpeakerphone(value);
     notifyListeners();
   }
@@ -383,7 +413,8 @@ class CallSession extends ChangeNotifier {
     addresses = const [];
     hotspot = null;
     hotspotRunning = false;
-    speakerOn = true;
+    _audioOutput = AudioOutput.speaker;
+    _connectedHeadset = null;
     notice = null;
     notifyListeners();
   }

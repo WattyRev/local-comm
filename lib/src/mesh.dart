@@ -4,6 +4,17 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'lan_candidates.dart';
 
+enum AudioOutput {
+  speaker('Speaker'),
+  earpiece('Earpiece'),
+  headphones('Headphones'),
+  bluetooth('Bluetooth');
+
+  const AudioOutput(this.label);
+
+  final String label;
+}
+
 class VoiceMesh {
   VoiceMesh({required this.selfId, required this.sendSignal, this.onChanged});
 
@@ -21,7 +32,34 @@ class VoiceMesh {
   Timer? _statsTimer;
   bool _pollingStats = false;
   bool _muted = true;
+  AudioOutput _audioOutput = AudioOutput.speaker;
+  AudioOutput? _connectedHeadset;
   final Set<String> _silenced = {};
+
+  AudioOutput get audioOutput => _audioOutput;
+  AudioOutput? get connectedHeadset => _connectedHeadset;
+
+  static AudioOutput? detectHeadset(Iterable<MediaDeviceInfo> devices) {
+    var hasWired = false;
+    for (final device in devices) {
+      if (device.kind != 'audiooutput') {
+        continue;
+      }
+      final info =
+          '${device.deviceId} ${device.groupId ?? ''} ${device.label}'
+              .toLowerCase();
+      if (info.contains('bluetooth')) {
+        return AudioOutput.bluetooth;
+      }
+      if (info.contains('wired-headset') ||
+          info.contains('headphone') ||
+          info.contains('headset') ||
+          info.contains('usb')) {
+        hasWired = true;
+      }
+    }
+    return hasWired ? AudioOutput.headphones : null;
+  }
 
   /// Stops playing [remoteId] here, whatever that phone keeps sending.
   void setPeerSilenced(String remoteId, bool silenced) {
@@ -60,7 +98,11 @@ class VoiceMesh {
       },
       'video': false,
     });
-    await Helper.setSpeakerphoneOn(true);
+    await Helper.setSpeakerphoneOnButPreferBluetooth();
+    await _refreshAudioDevices(autoRoute: true);
+    navigator.mediaDevices.ondevicechange = (_) {
+      unawaited(_refreshAudioDevices(autoRoute: true));
+    };
     _applyMute();
     _statsTimer?.cancel();
     _statsTimer = Timer.periodic(_statsPollInterval, (_) {
@@ -270,7 +312,47 @@ class VoiceMesh {
     }
   }
 
+  Future<void> _refreshAudioDevices({required bool autoRoute}) async {
+    try {
+      final devices = await navigator.mediaDevices.enumerateDevices();
+      final headset = detectHeadset(devices);
+      final headsetChanged = headset != _connectedHeadset;
+      _connectedHeadset = headset;
+      if (autoRoute && headsetChanged) {
+        _audioOutput = headset ?? AudioOutput.speaker;
+        await Helper.setSpeakerphoneOnButPreferBluetooth();
+      } else if (headset != null && _audioOutput != AudioOutput.speaker) {
+        _audioOutput = headset;
+      }
+      onChanged?.call();
+    } catch (_) {
+      // Device enumeration may be unavailable on some platforms; keep current route.
+    }
+  }
+
+  Future<void> toggleAudioOutput() async {
+    if (_connectedHeadset != null) {
+      if (_audioOutput == AudioOutput.speaker) {
+        _audioOutput = _connectedHeadset!;
+        await Helper.setSpeakerphoneOnButPreferBluetooth();
+      } else {
+        _audioOutput = AudioOutput.speaker;
+        await Helper.setSpeakerphoneOn(true);
+      }
+    } else {
+      if (_audioOutput == AudioOutput.speaker) {
+        _audioOutput = AudioOutput.earpiece;
+        await Helper.setSpeakerphoneOn(false);
+      } else {
+        _audioOutput = AudioOutput.speaker;
+        await Helper.setSpeakerphoneOn(true);
+      }
+    }
+    onChanged?.call();
+  }
+
   Future<void> setSpeakerphone(bool enabled) {
+    _audioOutput = enabled ? AudioOutput.speaker : AudioOutput.earpiece;
     return Helper.setSpeakerphoneOn(enabled);
   }
 
@@ -284,6 +366,9 @@ class VoiceMesh {
   }
 
   Future<void> close() async {
+    navigator.mediaDevices.ondevicechange = null;
+    _connectedHeadset = null;
+    _audioOutput = AudioOutput.speaker;
     _statsTimer?.cancel();
     _statsTimer = null;
     final links = _links.values.toList();
