@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../src/call_session.dart';
 import '../src/hotspot.dart';
 import '../src/mesh.dart';
+import '../src/theme_controller.dart';
+import 'app_drawer.dart';
 import 'music_panel.dart';
 
 class RoomPage extends StatefulWidget {
@@ -17,10 +19,14 @@ class RoomPage extends StatefulWidget {
     super.key,
     required this.session,
     this.showConnectionSettingsOnOpen = false,
+    this.themeController,
   });
 
   final CallSession session;
   final bool showConnectionSettingsOnOpen;
+
+  /// Appearance preference shared with the app; owned here when omitted.
+  final ThemeController? themeController;
 
   @override
   State<RoomPage> createState() => _RoomPageState();
@@ -28,6 +34,10 @@ class RoomPage extends StatefulWidget {
 
 class _RoomPageState extends State<RoomPage> {
   bool _leaving = false;
+
+  late final bool _ownsThemeController = widget.themeController == null;
+  late final ThemeController _themeController =
+      widget.themeController ?? ThemeController();
 
   CallSession get session => widget.session;
 
@@ -48,6 +58,9 @@ class _RoomPageState extends State<RoomPage> {
 
   @override
   void dispose() {
+    if (_ownsThemeController) {
+      _themeController.dispose();
+    }
     session.removeListener(_onSessionChanged);
     super.dispose();
   }
@@ -74,8 +87,8 @@ class _RoomPageState extends State<RoomPage> {
         listenable: session,
         builder: (context, _) {
           return Scaffold(
+            drawer: AppDrawer(themeController: _themeController),
             appBar: AppBar(
-              automaticallyImplyLeading: false,
               titleSpacing: 24,
               title: FittedBox(
                 fit: BoxFit.scaleDown,

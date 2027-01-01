@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../src/call_session.dart';
 import '../src/discovery.dart';
 import '../src/roster.dart';
+import '../src/theme_controller.dart';
+import 'app_drawer.dart';
 import 'room_page.dart';
 
 enum _HostChoice { cancel, hostAnyway, startWithHotspot }
@@ -16,10 +18,14 @@ class HomePage extends StatefulWidget {
     required this.session,
     required this.initialName,
     this.browser,
+    this.themeController,
   });
 
   final CallSession session;
   final String initialName;
+
+  /// Appearance preference shared with the app; owned here when omitted.
+  final ThemeController? themeController;
 
   /// Finds nearby rooms. Only tests need to supply one.
   final RoomBrowser? browser;
@@ -38,6 +44,9 @@ class _HomePageState extends State<HomePage> {
   final TextEditingController _port = TextEditingController();
   final TextEditingController _code = TextEditingController();
   late final RoomBrowser _browser = widget.browser ?? RoomBrowser();
+  late final bool _ownsThemeController = widget.themeController == null;
+  late final ThemeController _themeController =
+      widget.themeController ?? ThemeController();
   late final AppLifecycleListener _lifecycle;
   String? _nameError;
   String? _manualError;
@@ -61,6 +70,9 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    if (_ownsThemeController) {
+      _themeController.dispose();
+    }
     _lifecycle.dispose();
     unawaited(_browser.stop());
     _name.dispose();
@@ -105,6 +117,7 @@ class _HomePageState extends State<HomePage> {
         builder: (context) => RoomPage(
           session: widget.session,
           showConnectionSettingsOnOpen: showConnectionSettings,
+          themeController: _themeController,
         ),
       ),
     );
@@ -256,6 +269,7 @@ class _HomePageState extends State<HomePage> {
         final session = widget.session;
         final busy = _joining || session.busy;
         return Scaffold(
+          drawer: AppDrawer(themeController: _themeController),
           appBar: AppBar(title: const Text('Bridle')),
           bottomNavigationBar: _buildStatus(theme),
           // Not a lazy list: the name field has to stay built so it can take
