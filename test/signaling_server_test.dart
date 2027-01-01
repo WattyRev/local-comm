@@ -67,6 +67,86 @@ void main() {
     }
   });
 
+  test('serves the web page beside the room socket', () async {
+    const page = '<!doctype html><title>Écoute</title>';
+    final server = await SignalingServer.start(code: '1234', webPage: page);
+    addTearDown(server.close);
+
+    final home = await _request(server.port, 'GET', '/');
+    expect(home.status, HttpStatus.ok);
+    expect(home.body, page);
+    expect(home.contentType, 'text/html; charset=utf-8');
+    expect(home.cacheControl, 'no-store');
+    expect(
+      (await _request(server.port, 'GET', '/favicon.ico')).status,
+      HttpStatus.notFound,
+    );
+    expect(
+      (await _request(server.port, 'POST', '/')).status,
+      HttpStatus.notFound,
+    );
+
+    final client = await _Client.join(server.port, 'peer-0', 'Ada', '1234');
+    addTearDown(client.close);
+    expect((await client.next())['type'], Protocol.joined);
+  });
+
+  test('asks for an upgrade when there is no web page', () async {
+    final server = await SignalingServer.start(code: null);
+    addTearDown(server.close);
+    expect(
+      (await _request(server.port, 'GET', '/')).status,
+      HttpStatus.upgradeRequired,
+    );
+  });
+
+  test('fills in the address a browser hides behind an mDNS name', () async {
+    final server = await SignalingServer.start(code: null);
+    addTearDown(server.close);
+    final app = await _Client.join(server.port, 'app', 'Ada', '');
+    addTearDown(app.close);
+    await app.next();
+    final web = await _Client.join(server.port, 'web', 'Bob', '');
+    addTearDown(web.close);
+    await web.next();
+    await app.next();
+
+    Future<Object?> relay(Map<String, dynamic> payload) async {
+      web.send({'type': Protocol.signal, 'to': 'app', 'payload': payload});
+      return (await app.next())['payload'];
+    }
+
+    expect(
+      await relay({
+        'kind': 'candidate',
+        'candidate': 'candidate:1 1 udp 1 ab-cd.local 50000 typ host',
+        'sdpMid': '0',
+        'sdpMLineIndex': 0,
+      }),
+      {
+        'kind': 'candidate',
+        'candidate': 'candidate:1 1 udp 1 127.0.0.1 50000 typ host',
+        'sdpMid': '0',
+        'sdpMLineIndex': 0,
+      },
+    );
+    expect(
+      await relay({
+        'kind': 'answer',
+        'sdp': 'v=0\r\na=candidate:1 1 udp 1 ab-cd.local 9 typ host\r\n',
+      }),
+      {
+        'kind': 'answer',
+        'sdp': 'v=0\r\na=candidate:1 1 udp 1 127.0.0.1 9 typ host\r\n',
+      },
+    );
+    const plain = {
+      'kind': 'candidate',
+      'candidate': 'candidate:1 1 udp 1 192.168.1.8 50000 typ host',
+    };
+    expect(await relay(plain), plain);
+  });
+
   test(
     'an open room lets anyone join until the host turns the code on',
     () async {
@@ -283,6 +363,23 @@ void main() {
     expect(await host.next(), sharer(null));
     expect((await host.next())['type'], Protocol.peerLeft);
   });
+}
+
+Future<({int status, String body, String? contentType, String? cacheControl})>
+_request(int port, String method, String path) async {
+  final http = HttpClient();
+  try {
+    final request = await http.open(method, '127.0.0.1', port, path);
+    final response = await request.close();
+    return (
+      status: response.statusCode,
+      body: await utf8.decodeStream(response),
+      contentType: response.headers.value(HttpHeaders.contentTypeHeader),
+      cacheControl: response.headers.value(HttpHeaders.cacheControlHeader),
+    );
+  } finally {
+    http.close();
+  }
 }
 
 class _Client {

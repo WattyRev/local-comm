@@ -1,28 +1,36 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'lan_candidates.dart';
 import 'protocol.dart';
 import 'roster.dart';
 
 class SignalingServer {
-  SignalingServer._(this.code, this._http, String? hostId)
+  SignalingServer._(this.code, this._http, this._webPage, String? hostId)
     : roster = RoomRoster(hostId: hostId);
 
   /// The room code, or null while the room is open to anyone on the network.
   /// Changed only by the app that owns this server, like speaking permissions.
   String? code;
   final HttpServer _http;
+
+  /// HTML for people listening in a browser, or null to serve no page.
+  final String? _webPage;
   final RoomRoster roster;
   final Map<String, WebSocket> _sockets = {};
+
+  /// Where each socket connected from, as seen by this phone.
+  final Expando<String> _remoteAddresses = Expando();
 
   int get port => _http.port;
 
   static Future<SignalingServer> start({
     required String? code,
     String? hostId,
+    String? webPage,
   }) async {
     final http = await HttpServer.bind(InternetAddress.anyIPv4, 0);
-    final server = SignalingServer._(code, http, hostId);
+    final server = SignalingServer._(code, http, webPage, hostId);
     http.listen(server._onRequest);
     return server;
   }
@@ -88,11 +96,13 @@ class SignalingServer {
 
   Future<void> _onRequest(HttpRequest request) async {
     if (!WebSocketTransformer.isUpgradeRequest(request)) {
-      request.response.statusCode = HttpStatus.upgradeRequired;
-      await request.response.close();
+      await _servePage(request);
       return;
     }
+    // Only available before the upgrade takes over the connection.
+    final remoteAddress = request.connectionInfo?.remoteAddress.address;
     final socket = await WebSocketTransformer.upgrade(request);
+    _remoteAddresses[socket] = remoteAddress;
     String? peerId;
     socket.listen(
       (data) {
@@ -112,6 +122,22 @@ class SignalingServer {
       onDone: () => _drop(peerId, socket),
       onError: (_) => _drop(peerId, socket),
     );
+  }
+
+  Future<void> _servePage(HttpRequest request) async {
+    final response = request.response;
+    final page = _webPage;
+    if (page == null) {
+      response.statusCode = HttpStatus.upgradeRequired;
+    } else if (request.method != 'GET' || request.uri.path != '/') {
+      response.statusCode = HttpStatus.notFound;
+    } else {
+      response.headers
+        ..contentType = ContentType.html
+        ..set(HttpHeaders.cacheControlHeader, 'no-store');
+      response.write(page);
+    }
+    await response.close();
   }
 
   String? _onMessage({
@@ -245,7 +271,40 @@ class SignalingServer {
     if (dest == null) {
       return;
     }
-    _send(dest, {'type': Protocol.signal, 'from': from, 'payload': payload});
+    final resolved = _resolveMdns(
+      Map<String, dynamic>.from(payload),
+      _remoteAddresses[_sockets[from]!],
+    );
+    if (resolved == null) {
+      return;
+    }
+    _send(dest, {'type': Protocol.signal, 'from': from, 'payload': resolved});
+  }
+
+  /// Browsers hide their address behind an mDNS name and cannot look it up
+  /// themselves, so the address they connected from is filled in here. The app
+  /// does this before sending, so its messages pass through unchanged.
+  /// Returns null when the message holds no usable candidate.
+  static Map<String, dynamic>? _resolveMdns(
+    Map<String, dynamic> payload,
+    String? address,
+  ) {
+    if (address == null) {
+      return payload;
+    }
+    final candidate = payload['candidate'];
+    if (candidate is String && candidate.contains('.local')) {
+      final lines = LanCandidates.rewriteCandidate(candidate, [address]);
+      return lines.isEmpty ? null : {...payload, 'candidate': lines.first};
+    }
+    final sdp = payload['sdp'];
+    if (sdp is String && sdp.contains('.local')) {
+      return {
+        ...payload,
+        'sdp': LanCandidates.rewriteSdp(sdp, [address]),
+      };
+    }
+    return payload;
   }
 
   void _drop(String? peerId, WebSocket socket) {

@@ -173,6 +173,61 @@ void main() {
     expect(find.text('192.168.68.86:43210'), findsOneWidget);
   });
 
+  testWidgets('host can share and copy the browser link with or without code', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    final session = _FakeSession()
+      ..isHost = true
+      ..code = '1234'
+      ..addresses = const ['192.168.68.86', '10.0.0.5']
+      ..port = 43210;
+    await pumpRoom(tester, session);
+
+    await tester.tap(find.byTooltip('Connection settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Listen in a browser'), findsOneWidget);
+    expect(find.text('http://192.168.68.86:43210/#code=1234'), findsOneWidget);
+
+    await tester.tap(find.text('Copy link'));
+    await tester.pump();
+    expect(copied, 'http://192.168.68.86:43210/#code=1234');
+    expect(find.text('Copied'), findsOneWidget);
+
+    // Switching the address updates the link and resets the Copied state.
+    await tester.tap(find.text('10.0.0.5'));
+    await tester.pump();
+    expect(find.text('http://10.0.0.5:43210/#code=1234'), findsOneWidget);
+    expect(find.text('Copy link'), findsOneWidget);
+
+    // Turning off the room code drops the #code fragment.
+    await tester.tap(find.text('Require room code'));
+    await tester.pump();
+    expect(find.text('http://10.0.0.5:43210/'), findsOneWidget);
+
+    await tester.tap(find.text('Copy link'));
+    await tester.pump();
+    expect(copied, 'http://10.0.0.5:43210/');
+  });
+
   testWidgets('speaker switch toggles speaker, earpiece, and headsets', (
     tester,
   ) async {

@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bridle</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    background: Canvas;
+    color: CanvasText;
+  }
+  body {
+    font: 17px/1.45 -apple-system, system-ui, sans-serif;
+    max-width: 30rem;
+    margin: 0 auto;
+    padding: 24px;
+  }
+  h1 { margin: 0 0 8px; font-size: 28px; }
+  h2 { margin: 24px 0 8px; font-size: 18px; }
+  label { display: block; margin: 16px 0; }
+  input {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    font: inherit;
+    padding: 12px;
+    margin-top: 4px;
+    border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+    border-radius: 10px;
+    background: Canvas;
+    color: CanvasText;
+  }
+  button {
+    font: inherit;
+    font-weight: 600;
+    width: 100%;
+    padding: 14px;
+    border: 0;
+    border-radius: 12px;
+    cursor: pointer;
+    background: AccentColor;
+    color: AccentColorText;
+  }
+  button:disabled { opacity: 0.6; cursor: default; }
+  button.leave {
+    margin-top: 24px;
+    background: #c62828;
+    color: #fff;
+  }
+  .status {
+    margin: 12px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: color-mix(in srgb, CanvasText 8%, transparent);
+  }
+  .status.error {
+    background: color-mix(in srgb, #c62828 16%, transparent);
+  }
+  .hint {
+    margin: 8px 0 0;
+    font-size: 14px;
+    opacity: 0.75;
+  }
+  ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+  }
+  li:last-child { border-bottom: 0; }
+  .peer-name { font-weight: 600; }
+  .peer-link { font-size: 14px; opacity: 0.75; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .badge {
+    font-size: 13px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, CanvasText 10%, transparent);
+  }
+  .badge.music {
+    background: color-mix(in srgb, AccentColor 20%, transparent);
+  }
+  .empty { opacity: 0.7; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Bridle</h1>
+<p class="hint">Listen-only mode in your browser.</p>
+
+<form id="join">
+  <label>Your name <input id="name" maxlength="24" autocomplete="name" required></label>
+  <label>Room code <input id="code" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="Leave empty for an open room"></label>
+  <button id="listen">Listen</button>
+</form>
+
+<p id="status" class="status" role="status" hidden></p>
+<button id="resume" type="button" hidden>Tap to hear the room</button>
+
+<section id="room" hidden>
+  <h2>People</h2>
+  <p id="empty" class="empty">Waiting for someone else to join.</p>
+  <ul id="people"></ul>
+  <button id="leave" class="leave" type="button">Leave</button>
+</section>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+// Safari lets an audio element play later only if it was started by a tap, so
+// these are started on Listen and handed out as people join.
+const SPARE_PLAYERS = 12;
+const MAX_RECONNECTS = 5;
+
+const links = new Map();
+const peers = new Map();
+const silenced = new Set();
+const spare = [];
+
+let socket = null;
+let keeper = null;
+let active = false;
+let joined = false;
+let leaving = false;
+let musicSharerId = null;
+let lastName = '';
+let lastCode = '';
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+
+const isBrowser = (id) => id.startsWith('w');
+
+function setStatus(text, isError = false) {
+  const el = $('status');
+  el.textContent = text;
+  el.classList.toggle('error', isError);
+  el.hidden = !text;
+}
+
+function newPeerId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  // The app's ids are hex, so they sort before "w" and the app sends the offer.
+  return 'w' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function newPlayer() {
+  const player = document.createElement('audio');
+  player.autoplay = true;
+  player.setAttribute('playsinline', '');
+  document.body.append(player);
+  return player;
+}
+
+function play(player) {
+  player.play().then(
+    () => { $('resume').hidden = true; },
+    (error) => {
+      if (!player.srcObject || error.name === 'AbortError') return;
+      $('resume').hidden = false;
+    },
+  );
+}
+
+// Android Chrome drops WebRTC audio shortly after locking unless a normal
+// audio clip (>5s) is playing so Android treats the tab as a media player.
+function startKeeper() {
+  if (keeper) {
+    keeper.play().catch(() => {});
+    return;
+  }
+  const rate = 8000;
+  const samples = rate * 20;
+  const wav = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (at, value) => [...value].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  wav.setUint32(4, 36 + samples * 2, true);
+  text(8, 'WAVEfmt ');
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 1, true);
+  wav.setUint32(24, rate, true);
+  wav.setUint32(28, rate * 2, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  text(36, 'data');
+  wav.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) {
+    wav.setInt16(44 + i * 2, Math.round(Math.random() * 4 - 2), true);
+  }
+  keeper = document.createElement('audio');
+  keeper.loop = true;
+  keeper.setAttribute('playsinline', '');
+  keeper.src = URL.createObjectURL(new Blob([wav.buffer], { type: 'audio/wav' }));
+  document.body.append(keeper);
+  keeper.play().catch(() => {});
+}
+
+function startAudio() {
+  if (/Android/i.test(navigator.userAgent)) {
+    startKeeper();
+  }
+  if (!spare.length) {
+    for (let i = 0; i < SPARE_PLAYERS; i++) {
+      const player = newPlayer();
+      player.play().catch(() => {});
+      spare.push(player);
+    }
+  }
+  if ('mediaSession' in navigator) {
+    if (window.MediaMetadata) {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: 'Voice room', artist: 'Bridle' });
+    }
+    navigator.mediaSession.playbackState = 'playing';
+  }
+}
+
+function resumeAudio() {
+  keeper?.play().catch(() => {});
+  for (const link of links.values()) {
+    if (link.player) play(link.player);
+  }
+}
+
+function linkLabel(id) {
+  if (isBrowser(id)) return 'Listening';
+  const state = links.get(id)?.pc.connectionState;
+  switch (state) {
+    case 'connected': return 'Connected';
+    case 'failed': return 'Cannot reach';
+    case 'disconnected': return 'Reconnecting';
+    case 'closed': return 'Left';
+    default: return 'Connecting';
+  }
+}
+
+function renderPeople() {
+  const list = $('people');
+  list.textContent = '';
+  const items = Array.from(peers.values());
+  $('empty').hidden = items.length > 0;
+
+  let unreachable = null;
+  for (const peer of items) {
+    const li = document.createElement('li');
+    const info = document.createElement('div');
+    const nameEl = document.createElement('div');
+    nameEl.className = 'peer-name';
+    nameEl.textContent = peer.name;
+    const linkEl = document.createElement('div');
+    linkEl.className = 'peer-link';
+    const label = linkLabel(peer.id);
+    if (label === 'Cannot reach' && !unreachable) unreachable = peer.name;
+    linkEl.textContent = peer.canSpeak === false ? `${label} · Muted by host` : label;
+    info.append(nameEl, linkEl);
+
+    const badges = document.createElement('div');
+    badges.className = 'badges';
+    if (peer.id === musicSharerId) {
+      const music = document.createElement('span');
+      music.className = 'badge music';
+      music.textContent = 'Sharing music';
+      badges.append(music);
+    }
+    if (peer.muted || peer.canSpeak === false) {
+      const muted = document.createElement('span');
+      muted.className = 'badge';
+      muted.textContent = 'Muted';
+      badges.append(muted);
+    }
+    li.append(info, badges);
+    list.append(li);
+  }
+
+  if (joined) {
+    if (unreachable) {
+      setStatus(`Cannot reach ${unreachable}. Audio from them may not play.`, true);
+    } else {
+      setStatus('Listening.');
+    }
+  }
+}
+
+function attach(id, link, track) {
+  link.track = track;
+  track.enabled = !silenced.has(id);
+  const stream = new MediaStream([track]);
+  link.player ??= spare.pop() ?? newPlayer();
+  link.player.srcObject = stream;
+  play(link.player);
+}
+
+function setSilenced(id, value) {
+  if (value) silenced.add(id); else silenced.delete(id);
+  const track = links.get(id)?.track;
+  if (track) track.enabled = !value;
+}
+
+function send(message) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+function addPeer(peer) {
+  const id = peer.peerId;
+  peers.set(id, {
+    id,
+    name: peer.name,
+    muted: peer.muted === true,
+    canSpeak: peer.canSpeak !== false,
+  });
+  setSilenced(id, peer.canSpeak === false);
+  if (isBrowser(id) || links.has(id)) {
+    renderPeople();
+    return;
+  }
+  const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
+  const link = { pc, pending: [], remoteSet: false, work: Promise.resolve() };
+  links.set(id, link);
+  pc.ontrack = (event) => attach(id, link, event.track);
+  pc.onconnectionstatechange = () => renderPeople();
+  pc.onicecandidate = ({ candidate }) => {
+    if (!candidate?.candidate) return;
+    send({
+      type: 'signal',
+      to: id,
+      payload: {
+        kind: 'candidate',
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid,
+        sdpMLineIndex: candidate.sdpMLineIndex,
+      },
+    });
+  };
+  renderPeople();
+}
+
+function removePeer(id) {
+  const link = links.get(id);
+  links.delete(id);
+  peers.delete(id);
+  silenced.delete(id);
+  if (link) {
+    link.pc.close();
+    if (link.player) {
+      link.player.srcObject = null;
+      spare.push(link.player);
+    }
+  }
+  renderPeople();
+}
+
+function clearLinks() {
+  for (const id of Array.from(peers.keys())) {
+    removePeer(id);
+  }
+  musicSharerId = null;
+}
+
+async function applySignal(id, link, payload) {
+  const { pc } = link;
+  if (payload.kind === 'offer') {
+    await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
+    link.remoteSet = true;
+    for (const candidate of link.pending.splice(0)) await addCandidate(pc, candidate);
+    // No local track is added, so the answer is receive-only.
+    await pc.setLocalDescription(await pc.createAnswer());
+    send({ type: 'signal', to: id, payload: { kind: 'answer', sdp: pc.localDescription.sdp } });
+  } else if (payload.kind === 'candidate') {
+    const { candidate, sdpMid, sdpMLineIndex } = payload;
+    if (link.remoteSet) await addCandidate(pc, { candidate, sdpMid, sdpMLineIndex });
+    else link.pending.push({ candidate, sdpMid, sdpMLineIndex });
+  }
+}
+
+async function addCandidate(pc, candidate) {
+  try {
+    await pc.addIceCandidate(candidate);
+  } catch (_) {
+    // Ignore stale or unsupported candidates.
+  }
+}
+
+function onMessage(message) {
+  switch (message.type) {
+    case 'joined':
+      joined = true;
+      reconnectAttempts = 0;
+      clearLinks();
+      if ('code' in message) {
+        lastCode = typeof message.code === 'string' ? message.code : '';
+      }
+      musicSharerId = typeof message.musicSharer === 'string' ? message.musicSharer : null;
+      $('join').hidden = true;
+      $('room').hidden = false;
+      setStatus('Listening.');
+      message.peers.forEach(addPeer);
+      renderPeople();
+      break;
+    case 'room-code':
+      lastCode = typeof message.code === 'string' ? message.code : '';
+      break;
+    case 'error':
+      active = false;
+      joined = false;
+      $('join').hidden = false;
+      $('room').hidden = true;
+      $('listen').disabled = false;
+      setStatus(
+        message.reason === 'bad-code'
+          ? 'That room code is wrong.'
+          : 'The room refused the connection.',
+        true,
+      );
+      break;
+    case 'peer-joined':
+      addPeer(message);
+      break;
+    case 'peer-left':
+      removePeer(message.peerId);
+      break;
+    case 'peer-muted': {
+      const peer = peers.get(message.peerId);
+      if (peer && typeof message.muted === 'boolean') {
+        peer.muted = message.muted;
+        renderPeople();
+      }
+      break;
+    }
+    case 'speak-permission': {
+      const peer = peers.get(message.peerId);
+      if (peer && typeof message.canSpeak === 'boolean') {
+        peer.canSpeak = message.canSpeak;
+        if (!message.canSpeak) peer.muted = true;
+      }
+      setSilenced(message.peerId, !message.canSpeak);
+      renderPeople();
+      break;
+    }
+    case 'music-sharer':
+      musicSharerId = typeof message.peerId === 'string' ? message.peerId : null;
+      renderPeople();
+      break;
+    case 'signal': {
+      const link = links.get(message.from);
+      if (!link) break;
+      // One at a time, so a candidate cannot overtake the offer.
+      link.work = link.work
+        .then(() => applySignal(message.from, link, message.payload))
+        .catch(() => renderPeople());
+      break;
+    }
+  }
+}
+
+function scheduleReconnect() {
+  if (!active || leaving || reconnectTimer) return;
+  if (reconnectAttempts >= MAX_RECONNECTS) {
+    active = false;
+    joined = false;
+    clearLinks();
+    $('join').hidden = false;
+    $('room').hidden = true;
+    $('listen').disabled = false;
+    setStatus('The room closed.', true);
+    return;
+  }
+  const delay = Math.min(2000 * (reconnectAttempts + 1), 8000);
+  reconnectAttempts++;
+  setStatus('Connection lost. Reconnecting...');
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (active && !leaving) connect();
+  }, delay);
+}
+
+function connect() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  const previous = socket;
+  socket = null;
+  if (previous) {
+    previous.onclose = null;
+    previous.close();
+  }
+  const ws = new WebSocket(`ws://${location.host}/`);
+  socket = ws;
+  ws.onopen = () => {
+    // Always use a fresh peer ID so app phones open a new link after a reconnect.
+    send({ type: 'join', peerId: newPeerId(), name: lastName, code: lastCode });
+  };
+  ws.onmessage = (event) => {
+    if (socket === ws) onMessage(JSON.parse(event.data));
+  };
+  ws.onclose = () => {
+    if (socket !== ws) return;
+    socket = null;
+    if (leaving) return;
+    const wasJoined = joined;
+    joined = false;
+    clearLinks();
+    if (active && wasJoined) {
+      scheduleReconnect();
+    } else if (active) {
+      scheduleReconnect();
+    } else {
+      $('listen').disabled = false;
+      if (!$('status').textContent) {
+        setStatus('Could not reach the room.', true);
+      }
+    }
+  };
+}
+
+function leaveRoom() {
+  leaving = true;
+  active = false;
+  joined = false;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  send({ type: 'leave' });
+  const current = socket;
+  socket = null;
+  current?.close();
+  keeper?.pause();
+  clearLinks();
+  $('room').hidden = true;
+  $('join').hidden = false;
+  $('listen').disabled = false;
+  $('resume').hidden = true;
+  setStatus('You left the room.');
+  leaving = false;
+}
+
+$('join').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = $('name').value.trim();
+  if (!name) return;
+  lastName = name;
+  lastCode = $('code').value.trim();
+  leaving = false;
+  active = true;
+  reconnectAttempts = 0;
+  $('listen').disabled = true;
+  setStatus('Connecting...');
+  startAudio();
+  connect();
+});
+
+$('leave').addEventListener('click', leaveRoom);
+$('resume').addEventListener('click', resumeAudio);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !active || leaving) return;
+  resumeAudio();
+  const socketDown = !socket || socket.readyState !== WebSocket.OPEN;
+  const anyBroken = Array.from(links.values()).some(
+    (link) => link.pc.connectionState === 'failed' || link.pc.connectionState === 'disconnected',
+  );
+  if (socketDown || anyBroken) {
+    reconnectAttempts = 0;
+    setStatus('Reconnecting...');
+    connect();
+  }
+});
+
+$('code').value = new URLSearchParams(location.hash.slice(1)).get('code') ?? '';
+</script>
+</body>
+</html>

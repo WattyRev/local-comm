@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_webrtc/flutter_webrtc.dart'
     show AndroidAudioConfiguration, Helper;
 
@@ -208,6 +209,7 @@ class CallSession extends ChangeNotifier {
         final server = await SignalingServer.start(
           code: roomCode,
           hostId: selfId,
+          webPage: await _loadWebPage(),
         );
         _server = server;
         hostAddress = '127.0.0.1';
@@ -251,6 +253,16 @@ class CallSession extends ChangeNotifier {
     } finally {
       busy = false;
       notifyListeners();
+    }
+  }
+
+  /// The page for browser listeners. The room still works without it.
+  Future<String?> _loadWebPage() async {
+    try {
+      return await rootBundle.loadString('assets/web/index.html');
+    } catch (caught) {
+      debugPrint('Web page unavailable: $caught');
+      return null;
     }
   }
 

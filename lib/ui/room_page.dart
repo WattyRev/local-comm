@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -373,6 +374,8 @@ class _ConnectionSettings extends StatefulWidget {
 class _ConnectionSettingsState extends State<_ConnectionSettings> {
   // Shown here because the sheet would cover a snack bar.
   String? _failure;
+  String? _selectedAddress;
+  bool _copied = false;
 
   Future<void> _startHotspot() async {
     setState(() => _failure = null);
@@ -385,6 +388,28 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
   Future<void> _saveRequireCode(bool required) async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setBool('require_room_code', required);
+  }
+
+  String? _effectiveAddress(List<String> addresses) {
+    if (addresses.isEmpty) {
+      return null;
+    }
+    if (_selectedAddress != null && addresses.contains(_selectedAddress)) {
+      return _selectedAddress;
+    }
+    return addresses.first;
+  }
+
+  static String _webUrl(String address, int port, String? code) {
+    final base = 'http://$address:$port/';
+    return code == null ? base : '$base#code=$code';
+  }
+
+  Future<void> _copyLink(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) {
+      setState(() => _copied = true);
+    }
   }
 
   @override
@@ -450,8 +475,10 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
                     credentials != null &&
                     credentials.canShare) ...[
                   const SizedBox(height: 16),
+                  Text('1. Join the Wi-Fi', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 4),
                   const Text(
-                    'Others scan this code to join the Wi-Fi, then open Bridle.',
+                    'Others scan this code to join the Wi-Fi, then open Bridle or scan the page code below.',
                   ),
                   const SizedBox(height: 12),
                   Center(
@@ -472,6 +499,76 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
                   OutlinedButton(
                     onPressed: session.openHotspotSettings,
                     child: const Text('Open hotspot settings'),
+                  ),
+                ],
+                if (session.addresses.isNotEmpty && session.port != null) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    'Listen in a browser',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  if (session.hotspotRunning &&
+                      credentials != null &&
+                      credentials.canShare) ...[
+                    Text('2. Open the page', style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                  ],
+                  if (session.addresses.length > 1) ...[
+                    const Text(
+                      'Choose the Wi-Fi or hotspot address for the link.',
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final address in session.addresses)
+                          ChoiceChip(
+                            label: Text(address),
+                            selected:
+                                _effectiveAddress(session.addresses) == address,
+                            onSelected: (_) => setState(() {
+                              _selectedAddress = address;
+                              _copied = false;
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  Builder(
+                    builder: (context) {
+                      final address = _effectiveAddress(session.addresses)!;
+                      final url = _webUrl(address, session.port!, session.code);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SelectableText(url),
+                          const SizedBox(height: 4),
+                          Text(
+                            session.requiresCode
+                                ? 'Anyone with this link or QR code can join without typing the code.'
+                                : 'Anyone on this network with this link or QR code can join.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: () => _copyLink(url),
+                            icon: Icon(_copied ? Icons.check : Icons.copy),
+                            label: Text(_copied ? 'Copied' : 'Copy link'),
+                          ),
+                          const SizedBox(height: 12),
+                          Center(
+                            child: QrImageView(
+                              data: url,
+                              size: 180,
+                              backgroundColor: Colors.white,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ],

@@ -36,3 +36,18 @@ Day-to-day work on one phone uses USB debugging and `flutter run --profile`. Pro
 8. Each other person should show **Connected**. **Cannot reach** means those phones cannot send audio directly to each other.
 
 A VPN such as Tailscale can block the connection. If a phone cannot join or shows **Cannot reach**, turn the VPN off on both phones, or exclude Bridle in the VPN app.
+
+## Listen in a browser
+
+People without the Android app (such as iPhone users) can listen to voice and shared music from a browser on the same Wi-Fi or hotspot.
+
+1. On the host phone, tap the cog and scroll to **Listen in a browser**.
+2. Share the link or have the listener scan the QR code. On a hotspot, scan **1. Join the Wi-Fi** first, then **2. Open the page**.
+3. Allow local network access if the browser prompts for it, enter a name, and tap **Listen**.
+
+### Limits
+
+- **Listen-only:** browsers cannot talk or share music yet (microphone access requires HTTPS).
+- **iPhone (Safari):** tested on Wi-Fi and hotspot while locked, including resuming after ~3 minutes of silence and receiving shared music.
+- **Android browsers:** Chrome may pause the tab after a few minutes of silence while locked. Android users should use the Bridle app instead.
+
