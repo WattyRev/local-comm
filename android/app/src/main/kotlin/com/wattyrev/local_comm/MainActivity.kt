@@ -20,6 +20,7 @@ import java.net.NetworkInterface
 
 class MainActivity : FlutterActivity() {
     private val channelName = "local_comm/hotspot"
+    private val appInfoChannelName = "local_comm/app_info"
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
     private val wifiRoute by lazy { WifiRoute(applicationContext) }
     private var music: MusicChannel? = null
@@ -48,6 +49,38 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appInfoChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getAppVersion" -> result.success(appVersion())
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /**
+     * Version shown in the drawer. USB installs (adb / flutter install via
+     * the shell) show the short git commit the build came from; APKs
+     * installed on-device show the release semver ([BuildConfig.VERSION_NAME]).
+     */
+    private fun appVersion(): String {
+        val installer = installerPackageName()
+        val isUsbInstall = installer.isNullOrEmpty() || installer == "com.android.shell"
+        val commit = BuildConfig.GIT_COMMIT
+        return if (isUsbInstall && commit.isNotBlank()) commit else BuildConfig.VERSION_NAME
+    }
+
+    private fun installerPackageName(): String? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                packageManager.getInstallSourceInfo(packageName).installingPackageName
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstallerPackageName(packageName)
+        }
     }
 
     @SuppressLint("MissingPermission")

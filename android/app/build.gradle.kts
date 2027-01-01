@@ -13,6 +13,19 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// Short git commit the APK was built from, shown in the drawer for USB
+// (adb / flutter install) builds. Empty when built outside a git checkout.
+val gitCommit: String = try {
+    val process = ProcessBuilder("git", "rev-parse", "--short=7", "HEAD")
+        .directory(rootProject.projectDir.parentFile)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    if (process.waitFor() == 0) output else ""
+} catch (_: Exception) {
+    ""
+}
+
 android {
     namespace = "com.wattyrev.local_comm"
     // permission_handler_android requires compiling against API 37 or later.
@@ -24,7 +37,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.wattyrev.local_comm"
         // You can update the following values to match your application needs.
