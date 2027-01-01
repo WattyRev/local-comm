@@ -248,6 +248,7 @@ class _RoomPageState extends State<RoomPage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (context) => _ConnectionSettings(session: session),
     );
   }
@@ -375,6 +376,7 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
   // Shown here because the sheet would cover a snack bar.
   String? _failure;
   String? _selectedAddress;
+  bool _talkMode = false;
   bool _copied = false;
 
   Future<void> _startHotspot() async {
@@ -400,8 +402,13 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
     return addresses.first;
   }
 
-  static String _webUrl(String address, int port, String? code) {
-    final base = 'http://$address:$port/';
+  static String _webUrl(
+    String address,
+    int port,
+    String? code, {
+    bool secure = false,
+  }) {
+    final base = '${secure ? 'https' : 'http'}://$address:$port/';
     return code == null ? base : '$base#code=$code';
   }
 
@@ -504,7 +511,7 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
                 if (session.addresses.isNotEmpty && session.port != null) ...[
                   const SizedBox(height: 24),
                   Text(
-                    'Listen in a browser',
+                    'Join in a browser',
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -537,17 +544,45 @@ class _ConnectionSettingsState extends State<_ConnectionSettings> {
                     ),
                     const SizedBox(height: 12),
                   ],
+                  if (session.securePort != null) ...[
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment<bool>(
+                          value: false,
+                          label: Text('Listen only'),
+                        ),
+                        ButtonSegment<bool>(
+                          value: true,
+                          label: Text('Listen & talk'),
+                        ),
+                      ],
+                      selected: {_talkMode},
+                      onSelectionChanged: (selection) => setState(() {
+                        _talkMode = selection.first;
+                        _copied = false;
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Builder(
                     builder: (context) {
                       final address = _effectiveAddress(session.addresses)!;
-                      final url = _webUrl(address, session.port!, session.code);
+                      final talk = _talkMode && session.securePort != null;
+                      final url = _webUrl(
+                        address,
+                        talk ? session.securePort! : session.port!,
+                        session.code,
+                        secure: talk,
+                      );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           SelectableText(url),
                           const SizedBox(height: 4),
                           Text(
-                            session.requiresCode
+                            talk
+                                ? 'Browsers need HTTPS for the microphone, so accept the certificate warning to open this link. On iPhone use Chrome, not Safari.'
+                                : session.requiresCode
                                 ? 'Anyone with this link or QR code can join without typing the code.'
                                 : 'Anyone on this network with this link or QR code can join.',
                             style: theme.textTheme.bodySmall,

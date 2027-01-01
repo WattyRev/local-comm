@@ -16,6 +16,7 @@ import 'music.dart';
 import 'permissions.dart';
 import 'protocol.dart';
 import 'roster.dart';
+import 'self_signed_cert.dart';
 import 'signaling_client.dart';
 import 'signaling_server.dart';
 import 'wifi_route.dart';
@@ -83,6 +84,9 @@ class CallSession extends ChangeNotifier {
   final Set<String> _mutedPeers = {};
   final Set<String> _revokedPeers = {};
   SignalingServer? _server;
+
+  /// Temp directory holding the HTTPS cert/key while hosting.
+  Directory? _certDir;
   SignalingClient? _client;
   BonsoirBroadcast? _broadcast;
 
@@ -206,10 +210,14 @@ class CallSession extends ChangeNotifier {
         }
         requireRoomCode = requireCode;
         roomCode = requireCode ? newRoomCode() : null;
+        final webPage = await _loadWebPage();
         final server = await SignalingServer.start(
           code: roomCode,
           hostId: selfId,
-          webPage: await _loadWebPage(),
+          webPage: webPage,
+          // Browsers only expose the microphone on secure origins, so the
+          // speaking page is served over HTTPS with a locally made cert.
+          secureContext: webPage == null ? null : await _webSecureContext(),
         );
         _server = server;
         hostAddress = '127.0.0.1';
@@ -253,6 +261,32 @@ class CallSession extends ChangeNotifier {
     } finally {
       busy = false;
       notifyListeners();
+    }
+  }
+
+  /// Port browsers use to join over HTTPS and speak, while hosting.
+  int? get securePort => _server?.securePort;
+
+  /// Makes (once per room) the self-signed cert for this phone's addresses
+  /// and loads it for the HTTPS listener. Null when no address is known yet,
+  /// which leaves speaking-in-a-browser unavailable for this room.
+  Future<SecurityContext?> _webSecureContext() async {
+    try {
+      final local = await LanCandidates.localPrivateIpv4();
+      if (local.isEmpty) return null;
+      final cert = generateSelfSignedCert(ipAddresses: local);
+      final dir = await Directory.systemTemp.createTemp('bridle_web');
+      _certDir = dir;
+      final certFile = File('${dir.path}/cert.pem')
+        ..writeAsStringSync(cert.certificatePem);
+      final keyFile = File('${dir.path}/key.pem')
+        ..writeAsStringSync(cert.keyPem);
+      return SecurityContext()
+        ..useCertificateChain(certFile.path)
+        ..usePrivateKey(keyFile.path);
+    } catch (caught) {
+      debugPrint('Web HTTPS unavailable: $caught');
+      return null;
     }
   }
 
@@ -738,6 +772,13 @@ class CallSession extends ChangeNotifier {
     final server = _server;
     _server = null;
     await server?.close();
+    final certDir = _certDir;
+    _certDir = null;
+    try {
+      await certDir?.delete(recursive: true);
+    } catch (_) {
+      // Leftover temp files are harmless; the OS clears them eventually.
+    }
     if (hotspotRunning) {
       await HotspotControl.stop();
       hotspot = null;

@@ -37,17 +37,23 @@ Day-to-day work on one phone uses USB debugging and `flutter run --profile`. Pro
 
 A VPN such as Tailscale can block the connection. If a phone cannot join or shows **Cannot reach**, turn the VPN off on both phones, or exclude Bridle in the VPN app.
 
-## Listen in a browser
+## Listen and talk in a browser
 
-People without the Android app (such as iPhone users) can listen to voice and shared music from a browser on the same Wi-Fi or hotspot.
+People without the Android app (such as iPhone users) can listen to voice and shared music from a browser on the same Wi-Fi or hotspot, and can also speak using the second link.
 
 1. On the host phone, tap the cog and scroll to **Listen in a browser**.
 2. Share the link or have the listener scan the QR code. On a hotspot, scan **1. Join the Wi-Fi** first, then **2. Open the page**.
-3. Allow local network access if the browser prompts for it, enter a name, and tap **Listen**.
+3. Allow local network access if the browser prompts for it, enter a name, and tap **Join**.
+
+To talk as well, use the **Join and talk in a browser** QR code below it instead:
+
+1. Open the link and accept the certificate warning (the host's certificate is self-signed; this is expected).
+2. Tick **Join with microphone**, allow microphone access, enter a name, and tap **Join**.
+3. The microphone starts muted; tap **Unmute microphone** to speak. The host can mute browser speakers like anyone else.
 
 ### Limits
 
-- **Listen-only:** browsers cannot talk or share music yet (microphone access requires HTTPS).
-- **iPhone (Safari):** tested on Wi-Fi and hotspot while locked, including resuming after ~3 minutes of silence and receiving shared music.
-- **Android browsers:** Chrome may pause the tab after a few minutes of silence while locked. Android users should use the Bridle app instead.
+- **Browser music:** browsers cannot share music yet; they can hear music shared by a phone.
+- **iPhone (Safari):** tested on Wi-Fi and hotspot while locked, including resuming after ~3 minutes of silence and receiving shared music. Safari offers no way past the certificate warning, so iPhone speakers must use **Chrome**; Chrome has been tested talking while locked for several minutes, including alongside shared music from another device.
+- **Android browsers:** Chrome stops sending the browser microphone a few seconds after the phone locks and resumes it when unlocked; it may also pause the tab after a few minutes of silence while locked. Android users should use the Bridle app instead.
 

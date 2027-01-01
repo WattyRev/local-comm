@@ -192,4 +192,46 @@ void main() {
     roster.join(peerId: 'a', name: 'Ada', code: '1234', expectedCode: '1234');
     expect(roster.peers.firstWhere((peer) => peer.id == 'a').muted, isTrue);
   });
+
+  test('speaking revocation follows a browser client id across rejoins', () {
+    final roster = RoomRoster(hostId: 'host');
+    roster.join(
+      peerId: 'w-first',
+      name: 'Web',
+      code: '',
+      expectedCode: null,
+      clientId: 'w-stable',
+    );
+    expect(roster.canSpeak('w-first'), isTrue);
+    expect(roster.setCanSpeak('w-first', false), isTrue);
+    expect(roster.canSpeak('w-first'), isFalse);
+    expect(roster.setMuted('w-first', false), isFalse);
+
+    roster.leave('w-first');
+    // A fresh connection id with the same client id is still revoked.
+    roster.join(
+      peerId: 'w-second',
+      name: 'Web',
+      code: '',
+      expectedCode: null,
+      clientId: 'w-stable',
+    );
+    expect(roster.canSpeak('w-second'), isFalse);
+    expect(
+      roster.peers.firstWhere((peer) => peer.id == 'w-second').canSpeak,
+      isFalse,
+    );
+
+    // Restoring by the current id restores the stable identity too.
+    expect(roster.setCanSpeak('w-second', true), isTrue);
+    roster.leave('w-second');
+    roster.join(
+      peerId: 'w-third',
+      name: 'Web',
+      code: '',
+      expectedCode: null,
+      clientId: 'w-stable',
+    );
+    expect(roster.canSpeak('w-third'), isTrue);
+  });
 }

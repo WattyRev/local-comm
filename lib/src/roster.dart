@@ -48,6 +48,12 @@ class RoomRoster {
   /// Per-person exceptions to [everyoneCanSpeak]. These outlive [leave] so
   /// rejoining does not undo the host's decision.
   final Map<String, bool> _speakOverrides = {};
+
+  /// Connection id -> the stable client id a browser sends with every join.
+  /// Browsers mint a new connection id per join (so app links re-form),
+  /// while their client id persists across refreshes; speaking decisions
+  /// key on the stable id when there is one.
+  final Map<String, String> _clientIds = {};
   bool _everyoneCanSpeak = true;
   String? _musicSharer;
 
@@ -58,7 +64,17 @@ class RoomRoster {
   bool get everyoneCanSpeak => _everyoneCanSpeak;
 
   bool canSpeak(String peerId) =>
-      peerId == hostId || (_speakOverrides[peerId] ?? _everyoneCanSpeak);
+      peerId == hostId ||
+      (_speakOverrides[_identityOf(peerId)] ?? _everyoneCanSpeak);
+
+  String _identityOf(String peerId) => _clientIds[peerId] ?? peerId;
+
+  void _rememberClient(String peerId, String? clientId) {
+    if (clientId == null) return;
+    final trimmed = clientId.trim();
+    if (trimmed.isEmpty || trimmed.length > 64) return;
+    _clientIds[peerId] = trimmed;
+  }
 
   /// Revoking also mutes. Restoring leaves the person muted.
   /// Returns whether the permission changed.
@@ -68,7 +84,7 @@ class RoomRoster {
         canSpeak(peerId) == allowed) {
       return false;
     }
-    _speakOverrides[peerId] = allowed;
+    _speakOverrides[_identityOf(peerId)] = allowed;
     if (!allowed) {
       stopMusic(peerId);
       _muted.add(peerId);
@@ -143,6 +159,7 @@ class RoomRoster {
     required String name,
     required String code,
     required String? expectedCode,
+    String? clientId,
   }) {
     final trimmed = normalizeName(name);
     if (trimmed == null) {
@@ -151,6 +168,7 @@ class RoomRoster {
     if (expectedCode != null && code != expectedCode) {
       return const JoinOutcome.fail(JoinFailure.badCode);
     }
+    _rememberClient(peerId, clientId);
     if (_names.containsKey(peerId)) {
       return JoinOutcome.ok(peers.where((peer) => peer.id != peerId).toList());
     }
@@ -165,14 +183,17 @@ class RoomRoster {
     final name = _names.remove(peerId);
     final muted = _muted.remove(peerId);
     if (name == null) {
+      _clientIds.remove(peerId);
       return null;
     }
-    return RoomPeer(
+    final peer = RoomPeer(
       id: peerId,
       name: name,
       muted: muted,
       canSpeak: canSpeak(peerId),
     );
+    _clientIds.remove(peerId);
+    return peer;
   }
 }
 

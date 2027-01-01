@@ -6,13 +6,22 @@ import 'protocol.dart';
 import 'roster.dart';
 
 class SignalingServer {
-  SignalingServer._(this.code, this._http, this._webPage, String? hostId)
-    : roster = RoomRoster(hostId: hostId);
+  SignalingServer._({
+    required this.code,
+    required this._http,
+    this._https,
+    required this._webPage,
+    String? hostId,
+  }) : roster = RoomRoster(hostId: hostId);
 
   /// The room code, or null while the room is open to anyone on the network.
   /// Changed only by the app that owns this server, like speaking permissions.
   String? code;
   final HttpServer _http;
+
+  /// The HTTPS twin of [_http] for browsers that want to speak, or null when
+  /// no secure listener was set up. Shares the roster and page handler.
+  final HttpServer? _https;
 
   /// HTML for people listening in a browser, or null to serve no page.
   final String? _webPage;
@@ -24,14 +33,32 @@ class SignalingServer {
 
   int get port => _http.port;
 
+  /// Port of the HTTPS listener, or null when browsers cannot speak here.
+  int? get securePort => _https?.port;
+
   static Future<SignalingServer> start({
     required String? code,
     String? hostId,
     String? webPage,
+    SecurityContext? secureContext,
   }) async {
     final http = await HttpServer.bind(InternetAddress.anyIPv4, 0);
-    final server = SignalingServer._(code, http, webPage, hostId);
+    final https = secureContext == null
+        ? null
+        : await HttpServer.bindSecure(
+            InternetAddress.anyIPv4,
+            0,
+            secureContext,
+          );
+    final server = SignalingServer._(
+      code: code,
+      http: http,
+      https: https,
+      webPage: webPage,
+      hostId: hostId,
+    );
     http.listen(server._onRequest);
+    https?.listen(server._onRequest);
     return server;
   }
 
@@ -92,6 +119,7 @@ class SignalingServer {
     }
     _sockets.clear();
     await _http.close(force: true);
+    await _https?.close(force: true);
   }
 
   Future<void> _onRequest(HttpRequest request) async {
@@ -180,11 +208,14 @@ class SignalingServer {
       return null;
     }
     final code = rawCode is String ? rawCode : '';
+    // Browsers send a stable client id so refreshing cannot dodge a mute.
+    final rawClientId = message['clientId'];
     final outcome = roster.join(
       peerId: peerId,
       name: name,
       code: code,
       expectedCode: this.code,
+      clientId: rawClientId is String ? rawClientId : null,
     );
     if (!outcome.joined) {
       _send(socket, {

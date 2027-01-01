@@ -204,7 +204,7 @@ void main() {
     await tester.tap(find.byTooltip('Connection settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Listen in a browser'), findsOneWidget);
+    expect(find.text('Join in a browser'), findsOneWidget);
     expect(find.text('http://192.168.68.86:43210/#code=1234'), findsOneWidget);
 
     await tester.tap(find.text('Copy link'));

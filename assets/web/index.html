@@ -31,6 +31,9 @@
     background: Canvas;
     color: CanvasText;
   }
+  #talk-row { display: flex; align-items: center; gap: 10px; }
+  #talk-row input { display: inline-block; width: auto; margin-top: 0; }
+  #mute { margin-bottom: 12px; }
   button {
     font: inherit;
     font-weight: 600;
@@ -94,12 +97,13 @@
 </head>
 <body>
 <h1>Bridle</h1>
-<p class="hint">Listen-only mode in your browser.</p>
+<p class="hint">Join the voice room in your browser.</p>
 
 <form id="join">
   <label>Your name <input id="name" maxlength="24" autocomplete="name" required></label>
   <label>Room code <input id="code" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="Leave empty for an open room"></label>
-  <button id="listen">Listen</button>
+  <label id="talk-row"><input id="talk" type="checkbox"> Join with microphone</label>
+  <button id="listen">Join</button>
 </form>
 
 <p id="status" class="status" role="status" hidden></p>
@@ -109,6 +113,7 @@
   <h2>People</h2>
   <p id="empty" class="empty">Waiting for someone else to join.</p>
   <ul id="people"></ul>
+  <button id="mute" type="button" hidden>Mute microphone</button>
   <button id="leave" class="leave" type="button">Leave</button>
 </section>
 
@@ -128,6 +133,13 @@ const spare = [];
 
 let socket = null;
 let keeper = null;
+let myPeerId = null;
+let talkMode = false;
+let micStream = null;
+let muted = true;
+let selfCanSpeak = true;
+// Persists across visits so the host's mute decision sticks to this browser.
+const myClientId = stableClientId();
 let active = false;
 let joined = false;
 let leaving = false;
@@ -150,6 +162,48 @@ function newPeerId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   // The app's ids are hex, so they sort before "w" and the app sends the offer.
   return 'w' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function stableClientId() {
+  try {
+    const existing = localStorage.getItem('bridle-client-id');
+    if (existing && /^w[0-9a-f]{32}$/.test(existing)) return existing;
+    const id = newPeerId();
+    localStorage.setItem('bridle-client-id', id);
+    return id;
+  } catch (_) {
+    return newPeerId();
+  }
+}
+
+function roomStatus() {
+  if (!talkMode) return 'Listening.';
+  return muted ? 'In the room (microphone muted).' : 'In the room.';
+}
+
+function applyMicState() {
+  if (!micStream) return;
+  const enabled = talkMode && !muted && selfCanSpeak;
+  for (const track of micStream.getAudioTracks()) track.enabled = enabled;
+}
+
+function updateMuteButton() {
+  const btn = $('mute');
+  btn.hidden = !talkMode;
+  btn.disabled = !selfCanSpeak;
+  btn.textContent = !selfCanSpeak
+    ? 'Microphone muted by host'
+    : muted
+      ? 'Unmute microphone'
+      : 'Mute microphone';
+}
+
+function setMuted(value) {
+  muted = value;
+  applyMicState();
+  send({ type: 'mute', muted: value });
+  updateMuteButton();
+  if (joined) renderPeople();
 }
 
 function newPlayer() {
@@ -215,6 +269,14 @@ function startAudio() {
       spare.push(player);
     }
   }
+  // Lets iOS keep capturing and playing audio while the screen is locked.
+  if (talkMode && 'audioSession' in navigator) {
+    try {
+      navigator.audioSession.type = 'play-and-record';
+    } catch (_) {
+      // Browsers without the setting just use the default category.
+    }
+  }
   if ('mediaSession' in navigator) {
     if (window.MediaMetadata) {
       navigator.mediaSession.metadata = new MediaMetadata({ title: 'Voice room', artist: 'Bridle' });
@@ -231,8 +293,9 @@ function resumeAudio() {
 }
 
 function linkLabel(id) {
-  if (isBrowser(id)) return 'Listening';
-  const state = links.get(id)?.pc.connectionState;
+  const link = links.get(id);
+  if (!link) return isBrowser(id) ? 'Listening' : 'Connecting';
+  const state = link.pc.connectionState;
   switch (state) {
     case 'connected': return 'Connected';
     case 'failed': return 'Cannot reach';
@@ -284,7 +347,7 @@ function renderPeople() {
     if (unreachable) {
       setStatus(`Cannot reach ${unreachable}. Audio from them may not play.`, true);
     } else {
-      setStatus('Listening.');
+      setStatus(roomStatus());
     }
   }
 }
@@ -317,7 +380,7 @@ function addPeer(peer) {
     canSpeak: peer.canSpeak !== false,
   });
   setSilenced(id, peer.canSpeak === false);
-  if (isBrowser(id) || links.has(id)) {
+  if (links.has(id)) {
     renderPeople();
     return;
   }
@@ -339,7 +402,25 @@ function addPeer(peer) {
       },
     });
   };
+  if (micStream) {
+    for (const track of micStream.getAudioTracks()) pc.addTrack(track, micStream);
+  }
   renderPeople();
+  // The lower id offers, matching the app. Without a mic track the offer is
+  // receive-only, so listening browsers can still be the offerer.
+  if (myPeerId && myPeerId < id) {
+    link.work = link.work
+      .then(async () => {
+        if (!links.has(id)) return;
+        await pc.setLocalDescription(await pc.createOffer());
+        send({
+          type: 'signal',
+          to: id,
+          payload: { kind: 'offer', sdp: pc.localDescription.sdp },
+        });
+      })
+      .catch(() => renderPeople());
+  }
 }
 
 function removePeer(id) {
@@ -373,6 +454,10 @@ async function applySignal(id, link, payload) {
     // No local track is added, so the answer is receive-only.
     await pc.setLocalDescription(await pc.createAnswer());
     send({ type: 'signal', to: id, payload: { kind: 'answer', sdp: pc.localDescription.sdp } });
+  } else if (payload.kind === 'answer') {
+    await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
+    link.remoteSet = true;
+    for (const candidate of link.pending.splice(0)) await addCandidate(pc, candidate);
   } else if (payload.kind === 'candidate') {
     const { candidate, sdpMid, sdpMLineIndex } = payload;
     if (link.remoteSet) await addCandidate(pc, { candidate, sdpMid, sdpMLineIndex });
@@ -398,9 +483,13 @@ function onMessage(message) {
         lastCode = typeof message.code === 'string' ? message.code : '';
       }
       musicSharerId = typeof message.musicSharer === 'string' ? message.musicSharer : null;
+      selfCanSpeak = message.canSpeak !== false;
+      if (!selfCanSpeak) muted = true;
+      applyMicState();
+      updateMuteButton();
       $('join').hidden = true;
       $('room').hidden = false;
-      setStatus('Listening.');
+      setStatus(roomStatus());
       message.peers.forEach(addPeer);
       renderPeople();
       break;
@@ -435,6 +524,15 @@ function onMessage(message) {
       break;
     }
     case 'speak-permission': {
+      if (message.peerId === myPeerId) {
+        selfCanSpeak = message.canSpeak !== false;
+        if (!selfCanSpeak) {
+          setMuted(true);
+        } else {
+          applyMicState();
+          updateMuteButton();
+        }
+      }
       const peer = peers.get(message.peerId);
       if (peer && typeof message.canSpeak === 'boolean') {
         peer.canSpeak = message.canSpeak;
@@ -492,11 +590,20 @@ function connect() {
     previous.onclose = null;
     previous.close();
   }
-  const ws = new WebSocket(`ws://${location.host}/`);
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${scheme}://${location.host}/`);
   socket = ws;
   ws.onopen = () => {
-    // Always use a fresh peer ID so app phones open a new link after a reconnect.
-    send({ type: 'join', peerId: newPeerId(), name: lastName, code: lastCode });
+    // Fresh connection ID per attempt so app phones open a new link after a
+    // reconnect; the stable client ID carries speaking permissions over.
+    myPeerId = newPeerId();
+    send({
+      type: 'join',
+      peerId: myPeerId,
+      clientId: myClientId,
+      name: lastName,
+      code: lastCode,
+    });
   };
   ws.onmessage = (event) => {
     if (socket === ws) onMessage(JSON.parse(event.data));
@@ -525,6 +632,15 @@ function leaveRoom() {
   leaving = true;
   active = false;
   joined = false;
+  if (micStream) {
+    micStream.getTracks().forEach((track) => track.stop());
+    micStream = null;
+  }
+  talkMode = false;
+  muted = true;
+  selfCanSpeak = true;
+  $('talk').checked = false;
+  updateMuteButton();
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -543,21 +659,51 @@ function leaveRoom() {
   leaving = false;
 }
 
-$('join').addEventListener('submit', (event) => {
+$('join').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = $('name').value.trim();
   if (!name) return;
   lastName = name;
   lastCode = $('code').value.trim();
+  talkMode = $('talk').checked;
   leaving = false;
   active = true;
   reconnectAttempts = 0;
   $('listen').disabled = true;
+  if (talkMode && !micStream) {
+    setStatus('Allow microphone access…');
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch (_) {
+      talkMode = false;
+      active = false;
+      $('listen').disabled = false;
+      setStatus(
+        'Microphone unavailable. On iPhone use Chrome and accept the certificate warning.',
+        true,
+      );
+      return;
+    }
+    muted = true;
+    applyMicState();
+  }
+  if (!talkMode && micStream) {
+    micStream.getTracks().forEach((track) => track.stop());
+    micStream = null;
+  }
+  updateMuteButton();
   setStatus('Connecting...');
   startAudio();
   connect();
 });
 
+$('mute').addEventListener('click', () => setMuted(!muted));
 $('leave').addEventListener('click', leaveRoom);
 $('resume').addEventListener('click', resumeAudio);
 
@@ -576,6 +722,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 $('code').value = new URLSearchParams(location.hash.slice(1)).get('code') ?? '';
+if (!window.isSecureContext) $('talk-row').hidden = true;
 </script>
 </body>
 </html>
